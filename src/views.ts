@@ -701,7 +701,7 @@ export function importPage(prompt: string): Html {
           <form method="post" action="/import" class="stack" style="margin-top:12px">
             <label>It came from
               <select name="source">
-                <option>ChatGPT</option><option>Claude</option><option>Gemini</option><option>Other</option>
+                <option>ChatGPT</option><option>Claude</option><option>Gemini</option><option>Grok</option><option>Other</option>
               </select>
             </label>
             <textarea name="text" required aria-label="Pasted memories" placeholder="[preferences] [said] [2024-03-02] Prefers concise answers..."></textarea>

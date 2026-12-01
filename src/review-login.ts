@@ -89,6 +89,10 @@ reviewLogin.post("/review-login", async (c, next) => {
 
   const sessionVersion = (await getSessionVersion(c.env.DB, user!.id)) ?? 0;
   c.header("Set-Cookie", await createSessionCookie(c.env.SESSION_SECRET, user!.id, sessionVersion));
+  // Reviewers skip the setup checklist: the same cookie its "Hide this" button sets (web.ts).
+  c.header("Set-Cookie", `__Host-context-setup-hidden=1; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=${365 * 86400}`, {
+    append: true
+  });
   return c.redirect(goTo);
 });
 

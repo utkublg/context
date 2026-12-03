@@ -19,8 +19,8 @@ export function memoryJson(m: Memory) {
   };
 }
 
-export function exportJson(memories: Memory[], exportedAt: string): string {
-  return JSON.stringify({ exported_at: exportedAt, count: memories.length, memories: memories.map(memoryJson) }, null, 2);
+export function exportJson(memories: Memory[], exportedAt: string, threads: unknown[] = []): string {
+  return JSON.stringify({ exported_at: exportedAt, count: memories.length, memories: memories.map(memoryJson), threads }, null, 2);
 }
 
 // Each bullet uses the import line format ("[category] [said] [date] sentence"), so this file

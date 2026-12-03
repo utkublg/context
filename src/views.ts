@@ -10,6 +10,15 @@ import type { SetupProgress, SourceStats } from "./funnel";
 import type { ApiKey } from "./apikeys";
 import type { BackupInfo } from "./backup";
 import type { SuggestionView } from "./cleanup";
+import {
+  CARRIED_ID,
+  FREE_CHECKPOINTS_PER_THREAD,
+  mergeCheckpoints,
+  statusLabel,
+  type Checkpoint,
+  type Thread,
+  type ThreadSummary
+} from "./threads";
 
 type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
@@ -66,7 +75,7 @@ function shell(title: string, body: Html, opts: PageOpts = {}): Html {
   const link = (href: string, label: string) =>
     html`<a href="${href}" ${opts.current === href ? raw('aria-current="page"') : ""}>${label}</a>`;
   const nav = opts.signedIn
-    ? html`${link("/", "Memories")}${link("/import", "Import")}${link("/connect", "Connect")}${link("/history", "History")}${link("/invite", "Invite")}${link("/account", "Account")}
+    ? html`${link("/", "Memories")}${link("/work", "Work")}${link("/import", "Import")}${link("/connect", "Connect")}${link("/history", "History")}${link("/invite", "Invite")}${link("/account", "Account")}
         <form class="inline" method="post" action="/logout"><button>Sign out</button></form>`
     : html`<a class="hide-sm" href="${opts.landing ? "#how" : "/#how"}">How it works</a>
         <a class="hide-sm" href="${opts.landing ? "#pricing" : "/#pricing"}">Pricing</a>
@@ -683,6 +692,114 @@ export function memoryCard(m: Memory): Html {
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 
+// --- Work threads -----------------------------------------------------------------
+// Ongoing work that assistants checkpoint and resume across apps (src/threads.ts).
+
+const STATUS_TAG: Record<string, Html> = {
+  active: html`<span class="tag said">Active</span>`,
+  dormant: html`<span class="tag assumed">Quiet for a while</span>`,
+  done: html`<span class="tag">Done</span>`
+};
+
+export function threadsPage(threads: ThreadSummary[]): Html {
+  if (threads.length === 0) {
+    return layout(
+      "Work",
+      html`<div class="empty">
+        ${Crab("curious")}
+        <h1>No work saved yet</h1>
+        <p class="lead">When you're in the middle of something, ask your AI to <b>checkpoint</b> it. Then ask any of your other AI apps to <b>continue</b> it, on any device.</p>
+        <div class="row"><a class="btn btn-ghost" href="/docs#work">How it works</a></div>
+      </div>`,
+      { signedIn: true, current: "/work" }
+    );
+  }
+  return layout(
+    "Work",
+    html`<h1>Work in progress</h1>
+      <p class="muted">Work your AI apps saved so another app can carry on. Ask any of them to “continue” one.</p>
+      ${threads.map((t) => {
+        const next = t.last_body?.next_steps?.[0];
+        return html`<div class="card">
+          <div class="memory-text"><a href="/work/${t.id}">${t.title}</a></div>
+          ${next ? html`<div class="meta"><span>Next: ${next}</span></div>` : ""}
+          <div class="meta">
+            ${STATUS_TAG[statusLabel(t)]}
+            ${t.last_source ? html`<span>Last saved by ${t.last_source}</span>` : ""}
+            <span>${formatDate(t.updated_at)}</span>
+            <span>${t.checkpoints} checkpoint${t.checkpoints === 1 ? "" : "s"}</span>
+          </div>
+        </div>`;
+      })}`,
+    { signedIn: true, current: "/work" }
+  );
+}
+
+const list = (title: string, xs?: string[]) =>
+  xs?.length ? html`<h3>${title}</h3><ul>${xs.map((x) => html`<li>${x}</li>`)}</ul>` : "";
+const verbatimBlocks = (vs?: { label?: string; text: string }[]) =>
+  vs?.length ? html`<h3>Exact text</h3>${vs.map((v) => html`${v.label ? html`<p class="muted">${v.label}</p>` : ""}<pre>${v.text}</pre>`)}` : "";
+
+export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan): Html {
+  const real = checkpoints.filter((c) => c.id !== CARRIED_ID);
+  const m = checkpoints.length ? mergeCheckpoints(checkpoints) : null;
+  const done = t.status === "done";
+  return layout(
+    t.title,
+    html`<p class="muted"><a href="/work">← Work</a></p>
+      <h1>${t.title}</h1>
+      <div class="meta">${STATUS_TAG[statusLabel(t)]}<span>Started ${formatDate(t.created_at)}</span><span>Updated ${formatDate(t.updated_at)}</span></div>
+      ${m
+        ? html`<section class="card thread-state">
+            <h2>Where it stands</h2>
+            ${m.goal ? html`<p><b>Goal:</b> ${m.goal.value as string}</p>` : ""}
+            <p>${m.latest.body.state}</p>
+            ${list("Next steps", m.next_steps?.value as string[] | undefined)}
+            ${list("Open questions", m.open_questions?.value as string[] | undefined)}
+            ${list("Decisions", m.decisions)}
+            ${verbatimBlocks(m.verbatim)}
+            ${list("Links and files", m.artifacts)}
+            <p class="muted" style="font-size:.9rem">This is what an AI app sees when you ask it to continue.</p>
+          </section>`
+        : html`<p>No checkpoints yet.</p>`}
+      ${real.length
+        ? html`<section>
+            <h2>Timeline</h2>
+            ${real.map(
+              (c) => html`<details class="card thread-state">
+                <summary>${formatDate(c.created_at)}, ${c.created_at.slice(11, 16)} UTC · ${c.source}</summary>
+                <p>${c.body.state}</p>
+                ${list("Decisions", c.body.decisions)}
+                ${list("Open questions", c.body.open_questions)}
+                ${list("Next steps", c.body.next_steps)}
+                ${verbatimBlocks(c.body.verbatim)}
+                ${list("Links and files", c.body.artifacts)}
+              </details>`
+            )}
+            ${t.carried
+              ? html`<p class="muted" style="font-size:.9rem">${plan === "pro"
+                  ? "Older checkpoints are summarised above."
+                  : html`Free keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints. Older ones are folded into “Where it stands”, so nothing important is lost. <a href="/account">Pro</a> keeps the full timeline.`}</p>`
+              : ""}
+          </section>`
+        : ""}
+      <div class="row" style="margin-top:24px">
+        <form class="inline" method="post" action="/work/${t.id}/status">
+          <input type="hidden" name="status" value="${done ? "active" : "done"}">
+          <button class="btn btn-ghost btn-small">${done ? "Reopen" : "Mark as done"}</button>
+        </form>
+        <details class="edit">
+          <summary>Delete</summary>
+          <form method="post" action="/work/${t.id}/delete">
+            <p>This deletes the thread and all its checkpoints for good.</p>
+            <button class="btn btn-small">Delete this thread</button>
+          </form>
+        </details>
+      </div>`,
+    { signedIn: true, current: "/work" }
+  );
+}
+
 // --- Import ---------------------------------------------------------------------
 
 export function importPage(prompt: string): Html {
@@ -1127,8 +1244,15 @@ export function docsPage(site: Site): Html {
         <li><strong>Remember</strong>: save new lasting facts, such as a preference, a project update or a decision.</li>
         <li><strong>Update memory</strong> and <strong>Merge memories</strong>: replace a fact that changed, or combine duplicates. On Pro, old versions are kept in your history.</li>
         <li><strong>Forget memory</strong>: remove a memory when you ask.</li>
+        <li><strong>Checkpoint work</strong>, <strong>Resume work</strong> and <strong>List work threads</strong>: save where a piece of work stands and pick it up in another app (below).</li>
       </ul>
       <p>Assistants are told not to save health details, passwords, secrets or one-off tasks.</p>
+      <h2 id="work">Carry work between apps</h2>
+      <p>Start something in one AI app and finish it in another, on any device. When you're stopping, say <strong>“checkpoint”</strong> (or “save where we are”). The assistant saves where the work stands: the goal, what's done, decisions and why, open questions, next steps, and exact text worth keeping, like an error message. Later, in any connected app, say <strong>“continue the …”</strong> with a few words of what you were doing.</p>
+      <p>Each piece of work is a thread on your <a href="/work">Work</a> page, where you can read every checkpoint, mark it done or delete it. A later checkpoint only needs what changed: decisions and exact text from earlier ones are kept. Free keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints of each thread and folds older ones into the thread's summary; Pro keeps the full timeline.</p>
+      ${site.source
+        ? html`<p>In Claude Code and Codex, a <code>/checkpoint</code> skill and Claude Code hooks can save checkpoints for you: see <a href="${site.source}/tree/main/integrations">integrations</a> in the source code.</p>`
+        : ""}
       <h2>Plans</h2>
       <ul>
         <li><strong>Free:</strong> no set limit on memories for personal use (fair use is up to ${MAX}). Edits replace the old version and forgotten memories are deleted for good.</li>
@@ -1171,7 +1295,7 @@ export function docsPage(site: Site): Html {
             <p>Found a security problem? See <a href="${site.source}/blob/main/SECURITY.md">SECURITY.md</a>.</p>`
         : ""}
       <h2>Your data</h2>
-      <p>Export everything as JSON or Markdown from the Memories page, and delete your account and all memories from the Account page. See the <a href="/privacy">Privacy Policy</a>.</p>
+      <p>Export everything as JSON (memories and work threads) or Markdown (memories) from the Memories page, and delete your account and all memories from the Account page. See the <a href="/privacy">Privacy Policy</a>.</p>
       <h2>Help</h2>
       <p>Email <a href="mailto:${site.email}">${site.email}</a>.</p>
     </div>`
@@ -1206,6 +1330,7 @@ export function privacyPage(site: Site): Html {
       <ul>
         <li><strong>Account:</strong> your Google account's email address and its stable account ID, used only to sign you in. We don't receive your Google password, contacts or any other Google data.</li>
         <li><strong>Memories:</strong> the facts you or your connected AI assistants save, with their category, whether you stated them or an assistant inferred them, which assistant saved or edited them, and dates. On Pro, edited, merged and forgotten memories are kept as history in your account; on the free plan they're deleted when they change.</li>
+        <li><strong>Work threads:</strong> summaries of ongoing work that your connected AI assistants save so another assistant can continue it (where the work stands, decisions, next steps and short passages of exact text such as error messages), with which assistant saved each one and when. Common password and key formats are removed before saving. The free plan keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints of each thread and folds older ones into the thread's summary; Pro keeps them all.</li>
         <li><strong>Invites:</strong> if you join through someone's invite link, we record which account invited you, so we can give you both free Pro. The link leaves a cookie with the invite code for up to 30 days. People who invite you see only how many friends joined, not who.</li>
         <li><strong>Billing (Pro only):</strong> payments are handled by Stripe, through its Link service, which is the seller of record. We never see your card details; we keep only the Stripe customer and subscription IDs needed to know your plan.</li>
         <li><strong>API keys (Pro):</strong> a name and a scrambled form (hash) of each key you create, and when it was last used. We can't read the keys themselves.</li>
@@ -1224,7 +1349,7 @@ export function privacyPage(site: Site): Html {
         <li>Authorities, only where the law requires it.</li>
       </ul>
       <h2>How long we keep it</h2>
-      <p>Until you delete it. If Pro ends (paid or free from invites), your history is kept for 30 days, then deleted (your current memories stay). Deleting your account (Account page) permanently removes your account, every memory and its history, your API keys and Drive connection, and revokes every connected assistant at once. Backups already in your Google Drive are yours, and stay there until you delete them. Copies in our provider's backups expire within 30 days.</p>
+      <p>Until you delete it. If Pro ends (paid or free from invites), your history is kept for 30 days, then deleted (your current memories stay). Deleting your account (Account page) permanently removes your account, every memory and its history, your work threads, your API keys and Drive connection, and revokes every connected assistant at once. Backups already in your Google Drive are yours, and stay there until you delete them. Copies in our provider's backups expire within 30 days.</p>
       <h2>Your rights</h2>
       <p>You can view, correct, export (JSON or Markdown) and delete your data yourself at any time. For any other request, including access, objection or questions, email <a href="mailto:${site.email}">${site.email}</a>.</p>
       <h2 id="google">Google user data</h2>

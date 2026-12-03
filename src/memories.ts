@@ -129,6 +129,8 @@ export async function deleteUserData(db: D1Database, userId: string): Promise<vo
     db.prepare(`DELETE FROM api_keys WHERE user_id = ?`).bind(userId),
     db.prepare(`DELETE FROM cleanup_suggestions WHERE user_id = ?`).bind(userId),
     db.prepare(`DELETE FROM backups WHERE user_id = ?`).bind(userId),
+    db.prepare(`DELETE FROM checkpoints WHERE user_id = ?`).bind(userId),
+    db.prepare(`DELETE FROM threads WHERE user_id = ?`).bind(userId),
     db.prepare(`DELETE FROM users WHERE id = ?`).bind(userId)
   ]);
 }

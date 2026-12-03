@@ -48,12 +48,12 @@ It's a remote [MCP](https://modelcontextprotocol.io) server on Cloudflare Worker
 
 This describes keepyourcontext.com, which is run by DialVia Limited ("we").
 
-- **AI apps only see what they save or ask for.** The six tools in [`src/mcp.ts`](src/mcp.ts) take short facts the assistant chose to save (one sentence each) and return the memories you've saved. Your conversations, chat history and the assistant's own memory never reach Context: no tool accepts them.
-- **What's stored:** your Google account id and email, and your memories (text, category, which app saved it, whether you said it or the AI inferred it, dates). On Pro, also: hashes of your API keys, embeddings of your memories (in Vectorize), cleanup suggestions, and, if you connect Google Drive, that account's email and an AES-GCM-encrypted refresh token. The tables are in [`migrations/`](migrations). Assistants are told not to save health details, passwords or secrets ([`src/mcp.ts`](src/mcp.ts)).
+- **AI apps only see what they save or ask for.** The tools in [`src/mcp.ts`](src/mcp.ts) take short facts the assistant chose to save (one sentence each) and checkpoints of ongoing work the assistant chose to write (a structured summary of where the work stands, capped at 8,000 characters, with common API key and token shapes redacted before saving, [`src/threads.ts`](src/threads.ts)), and return what you've saved. Your conversations, chat history and the assistant's own memory never reach Context: no tool accepts them.
+- **What's stored:** your Google account id and email, your memories (text, category, which app saved it, whether you said it or the AI inferred it, dates), and your work threads (a title, and checkpoints with the app that wrote each one; Free keeps the newest 5 checkpoints of each thread and folds older ones' goal, decisions, exact strings and links into one carried record on the thread). On Pro, also: hashes of your API keys, embeddings of your memories (in Vectorize), cleanup suggestions, and, if you connect Google Drive, that account's email and an AES-GCM-encrypted refresh token. The tables are in [`migrations/`](migrations). Assistants are told not to save health details, passwords or secrets ([`src/mcp.ts`](src/mcp.ts)).
 - **Where:** a Cloudflare D1 database in Western Europe, encrypted at rest by Cloudflare. There's no extra encryption in the app, so whoever runs the service can technically read the database. We don't look at anyone's memories except to fix a problem you've reported. OAuth tokens are stored only as hashes, by [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider).
 - **Nothing is sent anywhere else.** The code makes outbound calls only to Google (to sign you in, [`src/web.ts`](src/web.ts), and on Pro to write backups to your own Drive, [`src/backup.ts`](src/backup.ts)) and Stripe (Pro billing, [`src/stripe.ts`](src/stripe.ts)). The only AI calls are Pro features on Cloudflare's own Workers AI: embeddings for search by meaning ([`src/semantic.ts`](src/semantic.ts)) and the weekly cleanup model ([`src/cleanup.ts`](src/cleanup.ts)). There are no third-party analytics, ads or third-party LLM calls (the private `/stats` page counts signups and connected apps, never memory content), and memories are never used for training.
 - **Each app needs your consent** on the "Allow … to use your Context?" page before it can connect ([`src/web.ts`](src/web.ts), `/authorize`).
-- **You control it:** edit or forget any memory on the website, download everything as JSON or Markdown ([`src/export.ts`](src/export.ts)), or delete your account, which revokes every connected app and the Drive connection and deletes your rows (`deleteUserData` in [`src/memories.ts`](src/memories.ts)); the daily cron then deletes their embeddings from Vectorize (`pruneVectors`). On Free, edits and forgets are permanent; Pro keeps history you can restore, deleted 30 days after Pro ends.
+- **You control it:** edit or forget any memory on the website, download everything as JSON (memories and work threads) or Markdown (memories) ([`src/export.ts`](src/export.ts)), or delete your account, which revokes every connected app and the Drive connection and deletes your rows (`deleteUserData` in [`src/memories.ts`](src/memories.ts)); the daily cron then deletes their embeddings from Vectorize (`pruneVectors`). On Free, edits and forgets are permanent; Pro keeps history you can restore, deleted 30 days after Pro ends.
 - **What's running is this code.** Every push to `main` is typechecked, migrated and deployed by [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), and [/version](https://keepyourcontext.com/version) shows the commit that's live.
 
 Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.md) describes.
@@ -61,7 +61,7 @@ Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.
 ## How it works
 
 ```
-ChatGPT / Claude ──(MCP + OAuth token)──► /mcp ──► src/mcp.ts (6 tools) ──► D1 (SQLite)
+ChatGPT / Claude ──(MCP + OAuth token)──► /mcp ──► src/mcp.ts (9 tools) ──► D1 (SQLite)
         │                                                                     ▲
         └─ first connect: /authorize ─► Google sign-in ─► consent page        │
 You (browser) ──► / , /import, /connect ──► src/web.ts ─────────────────────────┤
@@ -71,9 +71,10 @@ Scripts (Pro API key) ──► /api/v1 ──► src/api.ts ──────�
 | File | What it does |
 |---|---|
 | `src/index.ts` | Entry point. `OAuthProvider` guards `/mcp` and serves the OAuth endpoints; everything else goes to the web app. |
-| `src/mcp.ts` | The MCP server (6 tools): `search_context`, `get_context`, `remember`, `update_memory`, `merge_memories`, `forget_memory`, plus the instructions that tell assistants when to use them. Claude gets descriptive wording that fits Anthropic's directory policy; other apps get the wording the bench measured. |
+| `src/mcp.ts` | The MCP server (9 tools): `search_context`, `get_context`, `remember`, `update_memory`, `merge_memories`, `forget_memory`, and for ongoing work `checkpoint`, `resume`, `list_threads`, plus the instructions that tell assistants when to use them. Claude gets descriptive wording that fits Anthropic's directory policy; other apps get the wording the bench measured. |
 | `src/web.ts` | Google sign-in, the "Allow Claude to use your Context?" consent page, memory list, import, connect instructions, and the public pages (`/what-ai-knows`, guides, blog, `/sitemap.xml`, `/robots.txt`). |
 | `src/memories.ts` | All database access and the (deliberately simple) keyword search. |
+| `src/threads.ts` | Work threads: checkpoints of ongoing work that the next app resumes from, merged so a later checkpoint only needs what changed. |
 | `src/semantic.ts` | Pro: search by meaning. Workers AI embeddings (`bge-m3`) in Vectorize, blended with keyword search; falls back to keywords if either is missing or fails. |
 | `src/cleanup.ts` | Pro: weekly cleanup. A Workers AI model suggests merges and forgets, which the user applies on `/cleanup` (or merges are applied automatically if they opt in). |
 | `src/backup.ts` | Pro: Google Drive backups (`drive.file` scope), daily or weekly, newest 30 kept. |

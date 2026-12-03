@@ -415,3 +415,8 @@ section.band { padding-block: 72px; }
 .app-steps li { margin: 6px 0; }
 .app-guide video, .legal video { width: 100%; border-radius: 12px; margin-top: 12px; border: 1px solid var(--line); }
 @media (max-width: 680px) { .task-body { padding-left: 14px; } .setup { padding: 16px; } }
+
+/* Work threads (/work/:id): headings inside a card sit tight to the card's top. */
+.thread-state > h2:first-child { margin-top: 0; }
+.thread-state h3 { margin: 18px 0 6px; font-size: 1rem; }
+.thread-state ul { margin: 0; }

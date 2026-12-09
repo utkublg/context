@@ -129,6 +129,14 @@ export async function getThread(db: D1Database, userId: string, id: string): Pro
 
 type SummaryRow = Thread & { checkpoints: number; last_source: string | null; last_body: string | null };
 
+const SUMMARY_SELECT = `SELECT t.*,
+      (SELECT COUNT(*) FROM checkpoints c WHERE c.thread_id = t.id) AS checkpoints,
+      (SELECT source FROM checkpoints c WHERE c.thread_id = t.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_source,
+      (SELECT body FROM checkpoints c WHERE c.thread_id = t.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_body
+    FROM threads t`;
+
+const toSummary = (r: SummaryRow): ThreadSummary => ({ ...r, last_body: r.last_body ? (JSON.parse(r.last_body) as CheckpointBody) : null });
+
 /** Threads newest first, each with its latest checkpoint. status "open" means active and not dormant. */
 export async function listThreads(
   db: D1Database,
@@ -139,15 +147,54 @@ export async function listThreads(
   const where = status === "all" ? "" : status === "done" ? `AND t.status = 'done'` : `AND t.status = 'active'`;
   const dormantCut = new Date(Date.now() - DORMANT_DAYS * 86_400_000).toISOString();
   const fresh = status === "open" ? `AND t.updated_at >= ?` : "";
-  const sql = `SELECT t.*,
-      (SELECT COUNT(*) FROM checkpoints c WHERE c.thread_id = t.id) AS checkpoints,
-      (SELECT source FROM checkpoints c WHERE c.thread_id = t.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_source,
-      (SELECT body FROM checkpoints c WHERE c.thread_id = t.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_body
-    FROM threads t WHERE t.user_id = ? ${where} ${fresh}
-    ORDER BY t.updated_at DESC LIMIT ?`;
+  const sql = `${SUMMARY_SELECT} WHERE t.user_id = ? ${where} ${fresh} ORDER BY t.updated_at DESC LIMIT ?`;
   const args: unknown[] = status === "open" ? [userId, dormantCut, limit] : [userId, limit];
-  const rows = (await db.prepare(sql).bind(...args).all<SummaryRow>()).results;
-  return rows.map((r) => ({ ...r, last_body: r.last_body ? (JSON.parse(r.last_body) as CheckpointBody) : null }));
+  return (await db.prepare(sql).bind(...args).all<SummaryRow>()).results.map(toSummary);
+}
+
+/** The given threads with their latest checkpoint, in the order of ids. */
+export async function threadSummaries(db: D1Database, userId: string, ids: string[]): Promise<ThreadSummary[]> {
+  const rows: SummaryRow[] = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    const sql = `${SUMMARY_SELECT} WHERE t.user_id = ? AND t.id IN (${chunk.map(() => "?").join(", ")})`;
+    rows.push(...(await db.prepare(sql).bind(userId, ...chunk).all<SummaryRow>()).results);
+  }
+  const byId = new Map(rows.map((r) => [r.id, toSummary(r)]));
+  return ids.map((id) => byId.get(id)).filter((t): t is ThreadSummary => !!t);
+}
+
+// Checkpoint bodies are JSON, so their keys would match every search for these words.
+const SEARCH_STOPWORDS = new Set(
+  "the and for with from that this what where when which who how was were are has have had not but you your our its into about then than them they their there here can could would should will just also some any all".split(" ")
+    .concat("goal state decision decisions open question questions next step steps verbatim label text artifact artifacts".split(" "))
+);
+
+/** The words a keyword search looks for: at most 8, three letters or more. */
+export function searchWords(query: string): string[] {
+  const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2 && !SEARCH_STOPWORDS.has(w));
+  return [...new Set(words)].slice(0, 8);
+}
+
+/**
+ * Keyword search over everything a thread holds: title, AI summary, carried record and every
+ * checkpoint. A thread needs most of the words (all of them for one or two), and ranks by how many
+ * it has, then active before done, then newest. Ids only, best first.
+ */
+export async function keywordThreads(db: D1Database, userId: string, query: string, limit = 10): Promise<string[]> {
+  const words = searchWords(query);
+  if (words.length === 0) return [];
+  const need = words.length <= 2 ? words.length : Math.ceil(words.length / 2);
+  // ?1 is the user, ?2.. the words; one parameter per word, used four times.
+  const hit = (n: number) =>
+    `(CASE WHEN lower(t.title) LIKE ?${n} OR lower(coalesce(t.summary, '')) LIKE ?${n} OR lower(coalesce(t.carried, '')) LIKE ?${n}
+       OR EXISTS (SELECT 1 FROM checkpoints c WHERE c.thread_id = t.id AND lower(c.body) LIKE ?${n}) THEN 1 ELSE 0 END)`;
+  const hits = words.map((_, i) => hit(i + 2)).join(" + ");
+  const sql = `SELECT id FROM (
+      SELECT t.id, t.status, t.updated_at, ${hits} AS hits FROM threads t WHERE t.user_id = ?1
+    ) WHERE hits >= ${need} ORDER BY hits DESC, status = 'done', updated_at DESC LIMIT ${Math.floor(limit)}`;
+  const { results } = await db.prepare(sql).bind(userId, ...words.map((w) => `%${w}%`)).all<{ id: string }>();
+  return results.map((r) => r.id);
 }
 
 /**
@@ -311,6 +358,12 @@ export async function compact(db: D1Database, plan: Plan, threadId: string): Pro
   }
   // Free keeps only the window; everything older is folded into carried by now.
   if (plan === "free") {
+    // A lapsed Pro account's checkpoints can still have search vectors; queue them for removal.
+    stmts.push(
+      db
+        .prepare(`INSERT OR IGNORE INTO vector_tombstones (id) SELECT id FROM checkpoints WHERE thread_id = ?1 AND folded = 1 AND embedded_with IS NOT NULL AND id NOT IN (${WINDOW_IDS})`)
+        .bind(threadId, window)
+    );
     stmts.push(db.prepare(`DELETE FROM checkpoints WHERE thread_id = ?1 AND folded = 1 AND id NOT IN (${WINDOW_IDS})`).bind(threadId, window));
   }
   if (stmts.length) await db.batch(stmts);
@@ -358,10 +411,12 @@ export async function setThreadStatus(db: D1Database, userId: string, id: string
 /** Permanently deletes a thread and all its checkpoints. */
 export async function deleteThread(db: D1Database, userId: string, id: string): Promise<boolean> {
   const results = await db.batch([
+    // Their search vectors (Pro) are removed from Vectorize by the daily cron.
+    db.prepare(`INSERT OR IGNORE INTO vector_tombstones (id) SELECT id FROM checkpoints WHERE thread_id = ? AND user_id = ? AND embedded_with IS NOT NULL`).bind(id, userId),
     db.prepare(`DELETE FROM checkpoints WHERE thread_id = ? AND user_id = ?`).bind(id, userId),
     db.prepare(`DELETE FROM threads WHERE id = ? AND user_id = ?`).bind(id, userId)
   ]);
-  return (results[1]?.meta.changes ?? 0) > 0;
+  return (results[2]?.meta.changes ?? 0) > 0;
 }
 
 /** Every thread with all its checkpoints (oldest first), for the JSON export. */
@@ -386,6 +441,22 @@ export async function exportThreads(db: D1Database, userId: string) {
       .filter((c) => c.thread_id === t.id)
       .map((c) => ({ id: c.id, source: c.source, created_at: c.created_at, ...(JSON.parse(c.body) as CheckpointBody) }))
   }));
+}
+
+/** A checkpoint as plain text, for the models that read threads (summaries, digests, search). */
+export function renderCheckpoint(b: CheckpointBody): string {
+  const list = (title: string, xs?: string[]) => (xs?.length ? `${title}:\n${xs.map((x) => `- ${x}`).join("\n")}` : "");
+  return [
+    b.goal ? `Goal: ${b.goal}` : "",
+    `State: ${b.state}`,
+    list("Decisions", b.decisions),
+    list("Open questions", b.open_questions),
+    list("Next steps", b.next_steps),
+    b.verbatim?.length ? `Exact text:\n${b.verbatim.map((v) => `${v.label ? `${v.label}: ` : ""}${v.text}`).join("\n")}` : "",
+    list("Links and files", b.artifacts)
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 // --- Formatting for assistants -------------------------------------------------------

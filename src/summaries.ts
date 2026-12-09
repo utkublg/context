@@ -5,7 +5,7 @@
 import type { Env } from "./env";
 import { CLEANUP_MODEL } from "./cleanup";
 import { NOW_SQL, PLAN_SQL } from "./memories";
-import { carriedCheckpoint, getCheckpoints, scrubSecrets, type Checkpoint, type CheckpointBody, type Thread } from "./threads";
+import { carriedCheckpoint, getCheckpoints, renderCheckpoint, scrubSecrets, type Checkpoint, type CheckpointBody, type Thread } from "./threads";
 
 export const SUMMARY_MODEL = CLEANUP_MODEL;
 /** Threads summarised per hourly run. Each is one model call. */
@@ -37,32 +37,17 @@ Write:
 
 Use only what the checkpoints say. Never invent details, names, numbers or outcomes. Leave out passwords, keys and tokens. Write in the language the checkpoints are written in. Return JSON only.`;
 
-function renderBody(b: CheckpointBody): string {
-  const list = (title: string, xs?: string[]) => (xs?.length ? `${title}:\n${xs.map((x) => `- ${x}`).join("\n")}` : "");
-  return [
-    b.goal ? `Goal: ${b.goal}` : "",
-    `State: ${b.state}`,
-    list("Decisions", b.decisions),
-    list("Open questions", b.open_questions),
-    list("Next steps", b.next_steps),
-    b.verbatim?.length ? `Exact text:\n${b.verbatim.map((v) => `${v.label ? `${v.label}: ` : ""}${v.text}`).join("\n")}` : "",
-    list("Links and files", b.artifacts)
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
-
 /** The thread as the model reads it: carried record first, then checkpoints oldest first, newest kept when over budget. */
 export function threadInput(t: Thread, newestFirst: Checkpoint[]): string {
   const head = `Work: ${t.title}\nStatus: ${t.status}`;
   let budget = INPUT_CHARS - head.length;
   const carried = t.carried
-    ? `--- Folded from earlier checkpoints ---\n${renderBody(carriedCheckpoint(t.id, t.carried, t.carried_until ?? "").body)}`.slice(0, 10_000)
+    ? `--- Folded from earlier checkpoints ---\n${renderCheckpoint(carriedCheckpoint(t.id, t.carried, t.carried_until ?? "").body)}`.slice(0, 10_000)
     : "";
   budget -= carried.length;
   const blocks: string[] = [];
   for (const c of newestFirst) {
-    const block = `--- ${c.created_at.slice(0, 16).replace("T", " ")} UTC, saved by ${c.source} ---\n${renderBody(c.body)}`;
+    const block = `--- ${c.created_at.slice(0, 16).replace("T", " ")} UTC, saved by ${c.source} ---\n${renderCheckpoint(c.body)}`;
     if (block.length > budget) break;
     blocks.unshift(block);
     budget -= block.length;

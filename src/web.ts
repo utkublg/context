@@ -13,6 +13,9 @@ import {
   listThreads,
   setThreadStatus
 } from "./threads";
+import { searchThreads } from "./thread-search";
+import { digestWeeks, exportDigests, getDigest } from "./digest";
+import { withinLimit } from "./ratelimit";
 import {
   bumpSessionVersion,
   CATEGORIES,
@@ -852,8 +855,8 @@ app.post("/account/delete", async (c) => {
 // Downloads of everything active, so the user can take their memory elsewhere.
 app.get("/export/memories.json", async (c) => {
   const userId = c.get("userId");
-  const [memories, threads] = await Promise.all([listActive(c.env.DB, userId), exportThreads(c.env.DB, userId)]);
-  const json = exportJson(memories, new Date().toISOString(), threads);
+  const [memories, threads, digests] = await Promise.all([listActive(c.env.DB, userId), exportThreads(c.env.DB, userId), exportDigests(c.env.DB, userId)]);
+  const json = exportJson(memories, new Date().toISOString(), threads, digests);
   return c.body(json, 200, download("application/json", "json"));
 });
 
@@ -933,7 +936,23 @@ app.post("/memories/:id/confirm", async (c) => {
   return cardOrRedirect(c, confirmed ? await getActive(c.env.DB, userId, id) : null);
 });
 
-app.get("/work", async (c) => c.html(threadsPage(await listThreads(c.env.DB, c.get("userId"), "all", 200))));
+app.get("/work", async (c) => {
+  const userId = c.get("userId");
+  const plan = await getPlan(c.env.DB, userId);
+  const query = (c.req.query("q") ?? "").trim().slice(0, 200);
+  if (query) {
+    // On Pro each search embeds the query (Workers AI), so it shares the per-account limit with /mcp.
+    if (plan === "pro" && !(await withinLimit(c.env, userId))) return c.html(threadsPage({ threads: [], plan, query, limited: true }), 429);
+    return c.html(threadsPage({ threads: [], plan, query, hits: await searchThreads(c.env, userId, plan, query, 30) }));
+  }
+  const week = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query("week") ?? "") ? c.req.query("week") : undefined;
+  const [threads, digest, weeks] = await Promise.all([
+    listThreads(c.env.DB, userId, "all", 200),
+    plan === "pro" ? getDigest(c.env.DB, userId, week) : null,
+    plan === "pro" ? digestWeeks(c.env.DB, userId) : []
+  ]);
+  return c.html(threadsPage({ threads, plan, digest, weeks }));
+});
 
 app.get("/work/:id", async (c) => {
   const userId = c.get("userId");

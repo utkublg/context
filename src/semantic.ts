@@ -110,34 +110,46 @@ export async function hybridSearch(env: Env, userId: string, memories: Memory[],
 }
 
 /**
- * Daily cron. Deletes vectors that no longer belong to an active memory of a Pro account:
- * memories deleted from D1 (tombstones), old versions and forgotten memories, and everything
- * of accounts that left Pro (they get keyword search, and their deletes don't leave tombstones
- * behind once their vectors are gone).
+ * Daily cron. Deletes vectors that no longer belong to an active memory or a checkpoint of a Pro
+ * account: memories and checkpoints deleted from D1 (tombstones, shared by both indexes), old
+ * versions and forgotten memories, and everything of accounts that left Pro (they get keyword
+ * search, and their deletes don't leave tombstones behind once their vectors are gone).
  */
 export async function pruneVectors(env: Env): Promise<void> {
-  if (!env.VECTORS) return;
+  if (!env.VECTORS && !env.THREAD_VECTORS) return;
   for (let round = 0; round < 20; round++) {
-    const tomb = (await env.DB.prepare(`SELECT id FROM vector_tombstones LIMIT 500`).all<{ id: string }>()).results.map((r) => r.id);
-    const stale = (
-      await env.DB.prepare(
-        `SELECT id FROM memories WHERE embedded_with IS NOT NULL
-           AND (status != 'active' OR user_id IN (SELECT id FROM users WHERE ${PLAN_SQL} = 'free'))
-         LIMIT 500`
-      ).all<{ id: string }>()
-    ).results.map((r) => r.id);
-    if (tomb.length === 0 && stale.length === 0) return;
-    const ids = [...tomb, ...stale];
-    for (let i = 0; i < ids.length; i += 500) await env.VECTORS.deleteByIds(ids.slice(i, i + 500));
+    const ids = async (sql: string) => (await env.DB.prepare(sql).all<{ id: string }>()).results.map((r) => r.id);
+    const tomb = await ids(`SELECT id FROM vector_tombstones LIMIT 500`);
+    const stale = env.VECTORS
+      ? await ids(
+          `SELECT id FROM memories WHERE embedded_with IS NOT NULL
+             AND (status != 'active' OR user_id IN (SELECT id FROM users WHERE ${PLAN_SQL} = 'free'))
+           LIMIT 500`
+        )
+      : [];
+    const staleCheckpoints = env.THREAD_VECTORS
+      ? await ids(
+          `SELECT id FROM checkpoints WHERE embedded_with IS NOT NULL
+             AND user_id IN (SELECT id FROM users WHERE ${PLAN_SQL} = 'free')
+           LIMIT 500`
+        )
+      : [];
+    if (tomb.length === 0 && stale.length === 0 && staleCheckpoints.length === 0) return;
+    // A tombstone may name a memory or a checkpoint; deleting an id an index doesn't hold is a no-op.
+    const memoryIds = [...tomb, ...stale];
+    const checkpointIds = [...tomb, ...staleCheckpoints];
+    if (env.VECTORS) for (let i = 0; i < memoryIds.length; i += 500) await env.VECTORS.deleteByIds(memoryIds.slice(i, i + 500));
+    if (env.THREAD_VECTORS) for (let i = 0; i < checkpointIds.length; i += 500) await env.THREAD_VECTORS.deleteByIds(checkpointIds.slice(i, i + 500));
     const stmts: D1PreparedStatement[] = [];
-    for (let i = 0; i < tomb.length; i += 90) {
-      const c = tomb.slice(i, i + 90);
-      stmts.push(env.DB.prepare(`DELETE FROM vector_tombstones WHERE id IN (${c.map(() => "?").join(", ")})`).bind(...c));
-    }
-    for (let i = 0; i < stale.length; i += 90) {
-      const c = stale.slice(i, i + 90);
-      stmts.push(env.DB.prepare(`UPDATE memories SET embedded_with = NULL WHERE id IN (${c.map(() => "?").join(", ")})`).bind(...c));
-    }
+    const inChunks = (xs: string[], sql: (ph: string) => string) => {
+      for (let i = 0; i < xs.length; i += 90) {
+        const c = xs.slice(i, i + 90);
+        stmts.push(env.DB.prepare(sql(c.map(() => "?").join(", "))).bind(...c));
+      }
+    };
+    inChunks(tomb, (ph) => `DELETE FROM vector_tombstones WHERE id IN (${ph})`);
+    inChunks(stale, (ph) => `UPDATE memories SET embedded_with = NULL WHERE id IN (${ph})`);
+    inChunks(staleCheckpoints, (ph) => `UPDATE checkpoints SET embedded_with = NULL WHERE id IN (${ph})`);
     await env.DB.batch(stmts);
   }
 }

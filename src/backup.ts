@@ -6,6 +6,7 @@ import type { Env } from "./env";
 import { exportJson, exportMarkdown } from "./export";
 import { getPlan, listActive, NOW_SQL, PLAN_SQL } from "./memories";
 import { exportThreads } from "./threads";
+import { exportDigests } from "./digest";
 
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 export const KEEP_BACKUPS = 30;
@@ -199,7 +200,7 @@ export async function backupUser(env: Env, userId: string): Promise<string | nul
     const stamp = now.slice(0, 16).replace("T", " ").replace(":", ".");
     // Markdown first: it's the one people open, and it can be pasted straight into Import.
     await upload(token, folderId, `Context backup ${stamp}.md`, "text/markdown", exportMarkdown(memories, now));
-    await upload(token, folderId, `Context backup ${stamp}.json`, "application/json", exportJson(memories, now, await exportThreads(db, userId)));
+    await upload(token, folderId, `Context backup ${stamp}.json`, "application/json", exportJson(memories, now, await exportThreads(db, userId), await exportDigests(db, userId)));
     await prune(token, folderId);
     await db
       .prepare(`UPDATE backups SET folder_id = ?, last_backup_at = ${NOW_SQL}, last_error = NULL WHERE user_id = ?`)

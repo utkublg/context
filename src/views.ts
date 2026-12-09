@@ -19,6 +19,8 @@ import {
   type Thread,
   type ThreadSummary
 } from "./threads";
+import type { ThreadHit } from "./thread-search";
+import type { Digest } from "./digest";
 
 type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
@@ -701,8 +703,67 @@ const STATUS_TAG: Record<string, Html> = {
   done: html`<span class="tag">Done</span>`
 };
 
-export function threadsPage(threads: ThreadSummary[]): Html {
-  if (threads.length === 0) {
+function threadCard(t: ThreadSummary, match?: ThreadHit["match"]): Html {
+  const next = t.last_body?.next_steps?.[0];
+  return html`<div class="card">
+    <div class="memory-text"><a href="/work/${t.id}">${t.title}</a></div>
+    ${t.summary_line ? html`<div class="meta"><span>${t.summary_line}</span></div>` : ""}
+    ${match
+      ? html`<div class="meta"><span>Matched a checkpoint from ${formatDate(match.created_at)} (${match.source}): ${match.state}</span></div>`
+      : next
+        ? html`<div class="meta"><span>Next: ${next}</span></div>`
+        : ""}
+    <div class="meta">
+      ${STATUS_TAG[statusLabel(t)]}
+      ${t.last_source ? html`<span>Last saved by ${t.last_source}</span>` : ""}
+      <span>${formatDate(t.updated_at)}</span>
+      <span>${t.checkpoints} checkpoint${t.checkpoints === 1 ? "" : "s"}</span>
+    </div>
+  </div>`;
+}
+
+const weekLabel = (week: string) =>
+  new Date(`${week}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+
+function digestCard(d: Digest, weeks: string[]): Html {
+  const others = weeks.filter((w) => w !== d.week).slice(0, 4);
+  return html`<section class="card thread-state digest">
+    <h2>Your week of ${weekLabel(d.week)}</h2>
+    ${d.overview ? html`<p>${d.overview}</p>` : ""}
+    <h3>Worked on</h3>
+    <ul>
+      ${d.threads.map(
+        (t) => html`<li>
+          <a href="/work/${t.id}">${t.title}</a>${t.status === "done" ? html` <span class="tag">Done</span>` : ""}: ${t.progress}
+          <span class="muted">(${t.checkpoints} checkpoint${t.checkpoints === 1 ? "" : "s"}, ${t.apps.join(", ")})</span>
+        </li>`
+      )}
+    </ul>
+    ${d.decisions.length ? html`<h3>Decided</h3><ul>${d.decisions.map((x) => html`<li>${x}</li>`)}</ul>` : ""}
+    ${d.stalled.length
+      ? html`<h3>Gone quiet</h3>
+          <ul>${d.stalled.map((t) => html`<li><a href="/work/${t.id}">${t.title}</a> <span class="muted">(last saved ${formatDate(t.updated_at)})</span></li>`)}</ul>`
+      : ""}
+    <p class="muted" style="font-size:.9rem">${d.overview ? "Written by AI from your checkpoints. " : ""}A new digest arrives every Monday.${others.length
+      ? html` Earlier weeks: ${others.map((w, i) => html`${i ? " · " : ""}<a href="/work?week=${w}">${weekLabel(w)}</a>`)}`
+      : ""}</p>
+  </section>`;
+}
+
+export interface WorkView {
+  threads: ThreadSummary[];
+  plan: Plan;
+  query?: string;
+  hits?: ThreadHit[];
+  digest?: Digest | null;
+  weeks?: string[];
+  /** Set when the search was refused by the rate limit. */
+  limited?: boolean;
+}
+
+export function threadsPage(v: WorkView): Html {
+  const { threads, plan, query } = v;
+  if (threads.length === 0 && !query) {
     return layout(
       "Work",
       html`<div class="empty">
@@ -714,24 +775,38 @@ export function threadsPage(threads: ThreadSummary[]): Html {
       { signedIn: true, current: "/work" }
     );
   }
+  const hits = v.hits ?? [];
+  const search = html`<form class="search" method="get" action="/work" role="search">
+    <input type="search" name="q" value="${query ?? ""}" placeholder="${plan === "pro" ? "Search your work by meaning or words" : "Search your work"}" aria-label="Search your work" maxlength="200">
+    <button class="btn btn-primary btn-small">Search</button>
+  </form>`;
+  if (query) {
+    return layout(
+      "Work",
+      html`<h1>Work in progress</h1>
+        ${search}
+        ${v.limited
+          ? html`<p>Too many searches in a row. Try again in a minute.</p>`
+          : html`<p class="muted">${hits.length} thread${hits.length === 1 ? " matches" : "s match"} “${query}”. <a href="/work">Clear</a></p>
+              ${hits.length === 0
+                ? html`<p style="margin-top:20px">Nothing matches. ${plan === "pro" ? "Try other words." : html`Try other words. <a href="/account">Pro</a> also searches by meaning.`}</p>`
+                : hits.map((h) => threadCard(h.thread, h.match))}`}`,
+      { signedIn: true, current: "/work" }
+    );
+  }
+  const digest =
+    plan === "pro"
+      ? v.digest
+        ? digestCard(v.digest, v.weeks ?? [])
+        : html`<p class="muted" style="font-size:.9rem;margin-top:12px">Your weekly digest of what you worked on arrives on Monday.</p>`
+      : html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="/account">Pro</a> adds a weekly digest of your work and search by meaning.</p>`;
   return layout(
     "Work",
     html`<h1>Work in progress</h1>
       <p class="muted">Work your AI apps saved so another app can carry on. Ask any of them to “continue” one.</p>
-      ${threads.map((t) => {
-        const next = t.last_body?.next_steps?.[0];
-        return html`<div class="card">
-          <div class="memory-text"><a href="/work/${t.id}">${t.title}</a></div>
-          ${t.summary_line ? html`<div class="meta"><span>${t.summary_line}</span></div>` : ""}
-          ${next ? html`<div class="meta"><span>Next: ${next}</span></div>` : ""}
-          <div class="meta">
-            ${STATUS_TAG[statusLabel(t)]}
-            ${t.last_source ? html`<span>Last saved by ${t.last_source}</span>` : ""}
-            <span>${formatDate(t.updated_at)}</span>
-            <span>${t.checkpoints} checkpoint${t.checkpoints === 1 ? "" : "s"}</span>
-          </div>
-        </div>`;
-      })}`,
+      ${search}
+      ${digest}
+      ${threads.map((t) => threadCard(t))}`,
     { signedIn: true, current: "/work" }
   );
 }
@@ -1260,6 +1335,7 @@ export function docsPage(site: Site): Html {
       <h2 id="work">Carry work between apps</h2>
       <p>Start something in one AI app and finish it in another, on any device. When you're stopping, say <strong>“checkpoint”</strong> (or “save where we are”). The assistant saves where the work stands: the goal, what's done, decisions and why, open questions, next steps, and exact text worth keeping, like an error message. Later, in any connected app, say <strong>“continue the …”</strong> with a few words of what you were doing.</p>
       <p>Each piece of work is a thread on your <a href="/work">Work</a> page, where you can read every checkpoint, mark it done or delete it. A later checkpoint only needs what changed: decisions and exact text from earlier ones are kept. Free keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints of each thread and folds older ones into the thread's summary; Pro keeps the full timeline.</p>
+      <p>Can't remember what a thread was called? Describe it instead: “continue that login bug from last week”. Context looks through everything your threads hold, and on Pro it matches what you mean, not only the words. The Work page has the same search.</p>
       ${site.source
         ? html`<p>In Claude Code and Codex, a <code>/checkpoint</code> skill and Claude Code hooks can save checkpoints for you: see <a href="${site.source}/tree/main/integrations">integrations</a> in the source code.</p>`
         : ""}
@@ -1271,6 +1347,8 @@ export function docsPage(site: Site): Html {
             <li><strong>Full history:</strong> every edited, merged or forgotten memory is kept, and you can restore any of them from the History page.</li>
             <li><strong>Search by meaning:</strong> your AI apps find memories that match what you mean, not only the words you used. A search for “dinner ideas” finds “Is vegetarian”.</li>
             <li><strong>AI summaries of your work:</strong> long work threads get a short “story so far” and a one-line status, written by AI from their checkpoints, so any app you continue in gets up to speed quickly.</li>
+            <li><strong>Weekly digest:</strong> every Monday, your Work page sums up the week before: what you worked on and in which apps, what got decided, and which threads have gone quiet.</li>
+            <li><strong>Search your work by meaning:</strong> find a thread by describing it, even when it never used those words.</li>
             <li><strong>Automatic cleanup:</strong> once a week, Context suggests combining memories that repeat each other and forgetting ones that are out of date. You approve each change, or let it combine repeats by itself.</li>
             <li><strong>Google Drive backups:</strong> a daily or weekly copy of your memories in a folder in your own Drive.</li>
             <li><strong>API keys:</strong> use Context from scripts and from AI tools that take a key (see below).</li>
@@ -1352,15 +1430,15 @@ export function privacyPage(site: Site): Html {
       </ul>
       <h2>How we use it</h2>
       <p>Only to provide Context: to show you your memories and to give them to the AI assistants you've connected, when they ask. We don't sell your data, use it for advertising, or use it to train AI models.</p>
-      <p>On Pro, three features process your data with AI models run by Cloudflare (Workers AI) on our behalf. Search by meaning turns each memory into a list of numbers (an embedding) that we store so searches can match meaning. Weekly cleanup sends your memories to a model that suggests repeats and outdated facts. Work summaries send the checkpoints of a work thread to a model that writes a short summary of it, which we store with the thread. None of these is used to train models, embeddings are deleted along with their memories, and summaries along with their threads.</p>
+      <p>On Pro, four features process your data with AI models run by Cloudflare (Workers AI) on our behalf. Search by meaning turns each memory and each work checkpoint into a list of numbers (an embedding) that we store so searches can match meaning. Weekly cleanup sends your memories to a model that suggests repeats and outdated facts. Work summaries send the checkpoints of a work thread to a model that writes a short summary of it, which we store with the thread. The weekly digest sends the checkpoints you saved that week to a model that writes a short account of your week, which we store with your account. None of these is used to train models, embeddings are deleted along with their memories and checkpoints, summaries along with their threads, and digests along with your account.</p>
       <h2>Who it's shared with</h2>
       <ul>
         <li><strong>AI assistants you connect</strong> (for example Claude, ChatGPT, Gemini or Grok) receive memories when they read your Context. What they do with it is governed by their own privacy policies.</li>
-        <li><strong>Service providers:</strong> Cloudflare hosts the service, stores the data and runs the AI models behind Pro search, cleanup and work summaries; Google provides sign-in, and stores your backups in your own Drive if you connect it; Stripe processes Pro payments and receives your email address when you subscribe.</li>
+        <li><strong>Service providers:</strong> Cloudflare hosts the service, stores the data and runs the AI models behind Pro search, cleanup, work summaries and weekly digests; Google provides sign-in, and stores your backups in your own Drive if you connect it; Stripe processes Pro payments and receives your email address when you subscribe.</li>
         <li>Authorities, only where the law requires it.</li>
       </ul>
       <h2>How long we keep it</h2>
-      <p>Until you delete it. If Pro ends (paid or free from invites), your history is kept for 30 days, then deleted (your current memories stay). Deleting your account (Account page) permanently removes your account, every memory and its history, your work threads, your API keys and Drive connection, and revokes every connected assistant at once. Backups already in your Google Drive are yours, and stay there until you delete them. Copies in our provider's backups expire within 30 days.</p>
+      <p>Until you delete it. If Pro ends (paid or free from invites), your history is kept for 30 days, then deleted (your current memories stay). Deleting your account (Account page) permanently removes your account, every memory and its history, your work threads and weekly digests, your API keys and Drive connection, and revokes every connected assistant at once. Backups already in your Google Drive are yours, and stay there until you delete them. Copies in our provider's backups expire within 30 days.</p>
       <h2>Your rights</h2>
       <p>You can view, correct, export (JSON or Markdown) and delete your data yourself at any time. For any other request, including access, objection or questions, email <a href="mailto:${site.email}">${site.email}</a>.</p>
       <h2 id="google">Google user data</h2>

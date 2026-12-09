@@ -10,6 +10,8 @@ import { pruneVectors } from "./semantic";
 import { runCleanups } from "./cleanup";
 import { runBackups } from "./backup";
 import { runSummaries } from "./summaries";
+import { embedCheckpointBacklog } from "./thread-search";
+import { runDigests } from "./digest";
 import { tooManyRequests, withinLimit } from "./ratelimit";
 
 // Reached only with a valid access token; OAuthProvider puts the grant's props on ctx.props.
@@ -30,7 +32,7 @@ const mcpApi = {
 };
 
 // Must match "triggers" in wrangler.jsonc.
-const CRON = { daily: "17 3 * * *", backups: "7 * * * *", cleanup: "37 * * * *", summaries: "47 * * * *" };
+const CRON = { daily: "17 3 * * *", backups: "7 * * * *", cleanup: "37 * * * *", summaries: "47 * * * *", digests: "57 * * * *" };
 
 // The provider needs the public URL at construction, which only exists on env, so build it on
 // first request and reuse it for the life of the isolate.
@@ -98,6 +100,10 @@ export default {
         break;
       case CRON.summaries:
         await runSummaries(env);
+        await embedCheckpointBacklog(env);
+        break;
+      case CRON.digests:
+        await runDigests(env);
         break;
     }
   }

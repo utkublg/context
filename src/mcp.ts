@@ -19,6 +19,7 @@ import {
 } from "./memories";
 import { recordAiSave } from "./funnel";
 import { hybridSearch } from "./semantic";
+import { searchThreads, type ThreadHit } from "./thread-search";
 import {
   addCheckpoint,
   carriedCheckpoint,
@@ -87,9 +88,9 @@ const THREAD_COPY = {
   },
   resume: {
     default:
-      "Continue the user's ongoing work from where they left off, in this or another AI app. Call this when the user wants to continue, pick up or get back to something ('continue the Grok import', 'where was I with the trip?'), or mentions work they did elsewhere. Pass a thread id, or a few words of its title; with neither, it lists active threads to choose from. Returns the latest checkpoint in full, earlier ones in brief and related memories. Then carry on from the next steps, and don't redo or reopen what was already decided unless the user asks.",
+      "Continue the user's ongoing work from where they left off, in this or another AI app. Call this when the user wants to continue, pick up or get back to something ('continue the Grok import', 'where was I with the trip?'), or mentions work they did elsewhere. Pass a thread id, or a few words about the work (its title or what it was about); with neither, it lists active threads to choose from. Returns the latest checkpoint in full, earlier ones in brief and related memories. Then carry on from the next steps, and don't redo or reopen what was already decided unless the user asks.",
     claude:
-      "Get where the user left off on a piece of ongoing work, possibly saved from another AI app: the latest checkpoint in full, earlier ones in brief, and related memories. Takes a thread id or a few words of its title; without either, lists active threads. Useful when the user wants to continue or pick up work."
+      "Get where the user left off on a piece of ongoing work, possibly saved from another AI app: the latest checkpoint in full, earlier ones in brief, and related memories. Takes a thread id or a few words about the work (its title or what it was about); without either, lists active threads. Useful when the user wants to continue or pick up work."
   },
   list:
     "List the user's work threads (ongoing work they move between AI apps), most recently updated first, with ids, status and the next step. Use resume to open one."
@@ -125,7 +126,14 @@ export function sourceLabel(clientName: string | undefined): string {
   return clientName?.slice(0, 40) || "AI assistant";
 }
 
+/** A thread found by search; a match by meaning says which checkpoint it was about. */
+function formatThreadHit(h: ThreadHit): string {
+  const line = formatThreadLine(h.thread);
+  return h.match ? `${line}\n  matched: ${h.match.created_at.slice(0, 10)} via ${h.match.source}: ${h.match.state}` : line;
+}
+
 const GET_CONTEXT_LIMIT = 150;
+const SEARCH_THREADS_LIMIT = 3;
 const ACTIVE_WORK_LIMIT = 5;
 
 export function buildMcpServer(env: Env, props: AuthProps): McpServer {
@@ -151,10 +159,14 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
     },
     async ({ query, limit }) => {
       const [memories, plan] = await Promise.all([listActive(env.DB, userId), getPlan(env.DB, userId)]);
-      // Pro searches by meaning as well as by words.
-      const hits = plan === "pro" ? await hybridSearch(env, userId, memories, query, limit) : searchMemories(memories, query, limit);
-      if (hits.length === 0) return text("No matching memories. Try a broader query, or get_context for an overview.");
-      return text(hits.map(formatMemory).join("\n"));
+      // Pro searches by meaning as well as by words, in memories and in work threads.
+      const [hits, threads] = await Promise.all([
+        plan === "pro" ? hybridSearch(env, userId, memories, query, limit) : Promise.resolve(searchMemories(memories, query, limit)),
+        searchThreads(env, userId, plan, query, SEARCH_THREADS_LIMIT)
+      ]);
+      const work = threads.length ? `## Work threads (use resume with an id to continue)\n${threads.map(formatThreadHit).join("\n")}` : "";
+      if (hits.length === 0) return text(work ? `No matching memories.\n\n${work}` : "No matching memories. Try a broader query, or get_context for an overview.");
+      return text(hits.map(formatMemory).join("\n") + (work ? `\n\n${work}` : ""));
     }
   );
 
@@ -339,7 +351,7 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
       title: "Resume work",
       description: claude ? THREAD_COPY.resume.claude : THREAD_COPY.resume.default,
       inputSchema: z.object({
-        thread: z.string().max(200).optional().describe("A thread id, or a few words of its title. Leave out to list active threads.")
+        thread: z.string().max(200).optional().describe("A thread id, or a few words about the work: its title or what it was about. Leave out to list active threads.")
       }),
       annotations: { title: "Resume work", readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
@@ -349,7 +361,16 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
       if (!match) {
         const candidates = q ? await findThreads(env.DB, userId, q) : [];
         if (candidates.length === 1) match = candidates[0];
-        else {
+        else if (q && candidates.length === 0) {
+          // No title matches: look through what the threads hold (by meaning too, on Pro).
+          const found = await searchThreads(env, userId, await getPlan(env.DB, userId), q, 5);
+          if (found.length === 0) {
+            return text(`No thread matches "${q}". Call resume without a thread to see active ones, or search_context for related memories.`);
+          }
+          return text(
+            `No thread title matches "${q}", but these threads mention it; ask the user which one if it's not clear, then resume it by id:\n${found.map(formatThreadHit).join("\n")}`
+          );
+        } else {
           const ids = new Set(candidates.map((t) => t.id));
           const list = q
             ? (await listThreads(env.DB, userId, "all", 50)).filter((t) => ids.has(t.id)).slice(0, 10)

@@ -37,6 +37,10 @@ export interface Thread {
   /** JSON CheckpointBody folded from checkpoints older than resume's window; see compact(). */
   carried?: string | null;
   carried_until?: string | null;
+  /** Pro: the AI summary (src/summaries.ts), its one-line status, and the newest checkpoint it read. */
+  summary?: string | null;
+  summary_line?: string | null;
+  summary_until?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -377,6 +381,7 @@ export async function exportThreads(db: D1Database, userId: string) {
     updated_at: t.updated_at,
     // What older checkpoints left behind once compacted (on Free, those checkpoints are gone).
     carried: t.carried ? { until: t.carried_until, ...(JSON.parse(t.carried) as CheckpointBody) } : null,
+    ai_summary: t.summary ? { summary: t.summary, one_line: t.summary_line, written_through: t.summary_until } : null,
     checkpoints: cps.results
       .filter((c) => c.thread_id === t.id)
       .map((c) => ({ id: c.id, source: c.source, created_at: c.created_at, ...(JSON.parse(c.body) as CheckpointBody) }))
@@ -442,8 +447,14 @@ export function formatResume(t: Thread, checkpoints: Checkpoint[], related: stri
   const m = mergeCheckpoints(checkpoints);
   const tail = `Continue from the next steps. Don't reopen the decisions above unless the user asks. Save progress with checkpoint and thread_id ${t.id}; it only needs what's new or changed.`;
 
+  // The AI summary (Pro) tells the story; the sections below stay the source of truth.
+  const behind = t.summary_until ? real.filter((c) => c.created_at > t.summary_until!).length : 0;
+  const story = t.summary
+    ? `## Story so far (AI summary${behind ? `, written before the latest ${behind} checkpoint${behind === 1 ? "" : "s"}` : ""})\n${t.summary}`
+    : "";
   const fixed = [
     head,
+    story,
     `## Where it stands (latest checkpoint, ${day(m.latest.created_at)} via ${m.latest.source})`,
     m.goal ? `**Goal:** ${m.goal.value}${saved(m.goal.from)}` : "",
     `**State:** ${m.latest.body.state}`,

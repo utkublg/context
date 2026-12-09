@@ -722,6 +722,7 @@ export function threadsPage(threads: ThreadSummary[]): Html {
         const next = t.last_body?.next_steps?.[0];
         return html`<div class="card">
           <div class="memory-text"><a href="/work/${t.id}">${t.title}</a></div>
+          ${t.summary_line ? html`<div class="meta"><span>${t.summary_line}</span></div>` : ""}
           ${next ? html`<div class="meta"><span>Next: ${next}</span></div>` : ""}
           <div class="meta">
             ${STATUS_TAG[statusLabel(t)]}
@@ -749,6 +750,15 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan): Ht
     html`<p class="muted"><a href="/work">← Work</a></p>
       <h1>${t.title}</h1>
       <div class="meta">${STATUS_TAG[statusLabel(t)]}<span>Started ${formatDate(t.created_at)}</span><span>Updated ${formatDate(t.updated_at)}</span></div>
+      ${t.summary
+        ? html`<section class="card thread-state">
+            <h2>Story so far</h2>
+            <p>${t.summary}</p>
+            <p class="muted" style="font-size:.9rem">Written by AI from the checkpoints below${t.summary_until && real.some((c) => c.created_at > t.summary_until!) ? ", before the newest ones" : ""}. It updates after new checkpoints.</p>
+          </section>`
+        : plan === "free" && real.length >= 3
+          ? html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="/account">Pro</a> adds an AI summary of long threads.</p>`
+          : ""}
       ${m
         ? html`<section class="card thread-state">
             <h2>Where it stands</h2>
@@ -1260,6 +1270,7 @@ export function docsPage(site: Site): Html {
           <ul>
             <li><strong>Full history:</strong> every edited, merged or forgotten memory is kept, and you can restore any of them from the History page.</li>
             <li><strong>Search by meaning:</strong> your AI apps find memories that match what you mean, not only the words you used. A search for “dinner ideas” finds “Is vegetarian”.</li>
+            <li><strong>AI summaries of your work:</strong> long work threads get a short “story so far” and a one-line status, written by AI from their checkpoints, so any app you continue in gets up to speed quickly.</li>
             <li><strong>Automatic cleanup:</strong> once a week, Context suggests combining memories that repeat each other and forgetting ones that are out of date. You approve each change, or let it combine repeats by itself.</li>
             <li><strong>Google Drive backups:</strong> a daily or weekly copy of your memories in a folder in your own Drive.</li>
             <li><strong>API keys:</strong> use Context from scripts and from AI tools that take a key (see below).</li>
@@ -1341,11 +1352,11 @@ export function privacyPage(site: Site): Html {
       </ul>
       <h2>How we use it</h2>
       <p>Only to provide Context: to show you your memories and to give them to the AI assistants you've connected, when they ask. We don't sell your data, use it for advertising, or use it to train AI models.</p>
-      <p>On Pro, two features process your memories with AI models run by Cloudflare (Workers AI) on our behalf. Search by meaning turns each memory into a list of numbers (an embedding) that we store so searches can match meaning. Weekly cleanup sends your memories to a model that suggests repeats and outdated facts. Neither is used to train models, and embeddings are deleted along with their memories.</p>
+      <p>On Pro, three features process your data with AI models run by Cloudflare (Workers AI) on our behalf. Search by meaning turns each memory into a list of numbers (an embedding) that we store so searches can match meaning. Weekly cleanup sends your memories to a model that suggests repeats and outdated facts. Work summaries send the checkpoints of a work thread to a model that writes a short summary of it, which we store with the thread. None of these is used to train models, embeddings are deleted along with their memories, and summaries along with their threads.</p>
       <h2>Who it's shared with</h2>
       <ul>
         <li><strong>AI assistants you connect</strong> (for example Claude, ChatGPT, Gemini or Grok) receive memories when they read your Context. What they do with it is governed by their own privacy policies.</li>
-        <li><strong>Service providers:</strong> Cloudflare hosts the service, stores the data and runs the AI models behind Pro search and cleanup; Google provides sign-in, and stores your backups in your own Drive if you connect it; Stripe processes Pro payments and receives your email address when you subscribe.</li>
+        <li><strong>Service providers:</strong> Cloudflare hosts the service, stores the data and runs the AI models behind Pro search, cleanup and work summaries; Google provides sign-in, and stores your backups in your own Drive if you connect it; Stripe processes Pro payments and receives your email address when you subscribe.</li>
         <li>Authorities, only where the law requires it.</li>
       </ul>
       <h2>How long we keep it</h2>

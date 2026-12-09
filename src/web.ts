@@ -5,6 +5,18 @@ import { sourceLabel } from "./mcp";
 import { IMPORT_PROMPT, parseImport } from "./importer";
 import { exportJson, exportMarkdown } from "./export";
 import {
+  carriedCheckpoint,
+  deleteThread,
+  exportThreads,
+  getCheckpoints,
+  getThread,
+  listThreads,
+  setThreadStatus
+} from "./threads";
+import { searchThreads } from "./thread-search";
+import { digestWeeks, exportDigests, getDigest } from "./digest";
+import { withinLimit } from "./ratelimit";
+import {
   bumpSessionVersion,
   CATEGORIES,
   confirmMemory,
@@ -12,6 +24,7 @@ import {
   filterMemories,
   forgetMemory,
   getActive,
+  getPlan,
   getSessionVersion,
   insertMemories,
   limitMessage,
@@ -42,6 +55,8 @@ import {
   memoriesPage,
   memoryCard,
   notFoundPage,
+  threadPage,
+  threadsPage,
   privacyPage,
   statsPage,
   supportPage,
@@ -507,6 +522,8 @@ const requireUser = async (c: Ctx, next: () => Promise<void>) => {
   await next();
 };
 app.use("/import", requireUser);
+app.use("/work", requireUser);
+app.use("/work/*", requireUser);
 app.use("/connect", requireUser);
 app.use("/memories/*", requireUser);
 app.use("/export/*", requireUser);
@@ -837,7 +854,9 @@ app.post("/account/delete", async (c) => {
 
 // Downloads of everything active, so the user can take their memory elsewhere.
 app.get("/export/memories.json", async (c) => {
-  const json = exportJson(await listActive(c.env.DB, c.get("userId")), new Date().toISOString());
+  const userId = c.get("userId");
+  const [memories, threads, digests] = await Promise.all([listActive(c.env.DB, userId), exportThreads(c.env.DB, userId), exportDigests(c.env.DB, userId)]);
+  const json = exportJson(memories, new Date().toISOString(), threads, digests);
   return c.body(json, 200, download("application/json", "json"));
 });
 
@@ -915,6 +934,48 @@ app.post("/memories/:id/confirm", async (c) => {
   const id = c.req.param("id");
   const confirmed = await confirmMemory(c.env.DB, userId, id);
   return cardOrRedirect(c, confirmed ? await getActive(c.env.DB, userId, id) : null);
+});
+
+app.get("/work", async (c) => {
+  const userId = c.get("userId");
+  const plan = await getPlan(c.env.DB, userId);
+  const query = (c.req.query("q") ?? "").trim().slice(0, 200);
+  if (query) {
+    // On Pro each search embeds the query (Workers AI), so it shares the per-account limit with /mcp.
+    if (plan === "pro" && !(await withinLimit(c.env, userId))) return c.html(threadsPage({ threads: [], plan, query, limited: true }), 429);
+    return c.html(threadsPage({ threads: [], plan, query, hits: await searchThreads(c.env, userId, plan, query, 30) }));
+  }
+  const week = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query("week") ?? "") ? c.req.query("week") : undefined;
+  const [threads, digest, weeks] = await Promise.all([
+    listThreads(c.env.DB, userId, "all", 200),
+    plan === "pro" ? getDigest(c.env.DB, userId, week) : null,
+    plan === "pro" ? digestWeeks(c.env.DB, userId) : []
+  ]);
+  return c.html(threadsPage({ threads, plan, digest, weeks }));
+});
+
+app.get("/work/:id", async (c) => {
+  const userId = c.get("userId");
+  const thread = await getThread(c.env.DB, userId, c.req.param("id"));
+  if (!thread) return c.html(notFoundPage(true), 404);
+  const [checkpoints, plan] = await Promise.all([getCheckpoints(c.env.DB, userId, thread.id, 500), getPlan(c.env.DB, userId)]);
+  if (thread.carried && thread.carried_until) {
+    // On Free the folded checkpoints are gone and live on only here. On Pro they're still listed,
+    // and merging drops what the carried record repeats.
+    checkpoints.push(carriedCheckpoint(thread.id, thread.carried, thread.carried_until));
+  }
+  return c.html(threadPage(thread, checkpoints, plan));
+});
+
+app.post("/work/:id/status", async (c) => {
+  const status = String((await c.req.formData()).get("status"));
+  if (status === "active" || status === "done") await setThreadStatus(c.env.DB, c.get("userId"), c.req.param("id"), status);
+  return c.redirect(`/work/${c.req.param("id")}`, 303);
+});
+
+app.post("/work/:id/delete", async (c) => {
+  await deleteThread(c.env.DB, c.get("userId"), c.req.param("id"));
+  return c.redirect("/work", 303);
 });
 
 app.post("/memories/:id/forget", async (c) => {

@@ -10,6 +10,18 @@ import type { SetupProgress, SourceStats } from "./funnel";
 import type { ApiKey } from "./apikeys";
 import type { BackupInfo } from "./backup";
 import type { SuggestionView } from "./cleanup";
+import {
+  CARRIED_ID,
+  FREE_CHECKPOINTS_PER_THREAD,
+  MAX_CHECKPOINTS,
+  mergeCheckpoints,
+  statusLabel,
+  type Checkpoint,
+  type Thread,
+  type ThreadSummary
+} from "./threads";
+import type { ThreadHit } from "./thread-search";
+import type { Digest } from "./digest";
 
 type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
@@ -66,7 +78,7 @@ function shell(title: string, body: Html, opts: PageOpts = {}): Html {
   const link = (href: string, label: string) =>
     html`<a href="${href}" ${opts.current === href ? raw('aria-current="page"') : ""}>${label}</a>`;
   const nav = opts.signedIn
-    ? html`${link("/", "Memories")}${link("/import", "Import")}${link("/connect", "Connect")}${link("/history", "History")}${link("/invite", "Invite")}${link("/account", "Account")}
+    ? html`${link("/", "Memories")}${link("/work", "Work")}${link("/import", "Import")}${link("/connect", "Connect")}${link("/history", "History")}${link("/invite", "Invite")}${link("/account", "Account")}
         <form class="inline" method="post" action="/logout"><button>Sign out</button></form>`
     : html`<a class="hide-sm" href="${opts.landing ? "#how" : "/#how"}">How it works</a>
         <a class="hide-sm" href="${opts.landing ? "#pricing" : "/#pricing"}">Pricing</a>
@@ -254,6 +266,30 @@ export function landingPage(site: Site, error?: string, invited = false): Html {
     </div>
   </section>
 
+  <section class="band" id="work">
+    <div class="wrap">
+      <div class="section-head"><h2>Start in one app. Finish in another.</h2></div>
+      <div class="duo">
+        <div class="card">
+          <h3>Say “checkpoint” when you stop</h3>
+          <p>Your AI saves where the work stands: what's done, what you decided and why, and what's next.</p>
+          <div class="memcard">
+            <div><b>Grok import</b>: parser works, testing a real export next.</div>
+            <div class="meta"><span class="tag said">Active</span><span>Saved by Claude Code, on your laptop</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Say “continue” anywhere else</h3>
+          <p>Any of your AI apps picks it up, on any device, without you explaining it again.</p>
+          <div class="memcard">
+            <div>Picking up where Claude Code left off: next is testing with a real export.</div>
+            <div class="meta"><span>ChatGPT, on your phone</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="band">
     <div class="wrap">
       <div class="own">
@@ -286,6 +322,7 @@ export function landingPage(site: Site, error?: string, invited = false): Html {
           <ul>
             <li>No limit on memories</li>
             <li>Works with all your AI apps</li>
+            <li>Carry work between apps and devices</li>
             <li>See, fix and confirm what AI saved</li>
             <li>Bring in, search and download</li>
             <li class="off">Changes can't be undone</li>
@@ -298,7 +335,8 @@ export function landingPage(site: Site, error?: string, invited = false): Html {
           <ul>
             <li>Everything in Free</li>
             <li>Undo any change, get back anything deleted</li>
-            <li>Search by meaning, not only words</li>
+            <li>Search memories and work by meaning</li>
+            <li>AI summaries and a weekly digest of your work</li>
             <li>Weekly cleanup of repeats and old facts</li>
             <li>Daily backups to your Google Drive</li>
             <li>API keys for scripts and AI tools</li>
@@ -326,12 +364,14 @@ export function landingPage(site: Site, error?: string, invited = false): Html {
           ? html`<details><summary>Is Context open source?</summary>
               <p>Yes. <a href="${site.source}">The code is on GitHub</a>, so you can check how your memories are handled, and <a href="/version">/version</a> shows which version is running now. You can also run your own copy for yourself.</p></details>`
           : ""}
+        <details><summary>Can I start something in one AI app and finish it in another?</summary>
+          <p>Yes. Say “checkpoint” and your AI saves where the work stands. Later, ask any of your other AI apps to “continue” it, on any device. This is free.</p></details>
         <details><summary>Is it really free?</summary>
-          <p>Yes. Free has no limit for normal use. Pro adds undo, search by meaning, weekly cleanup, Drive backups and API keys.</p></details>
+          <p>Yes. Free has no limit for normal use. Pro adds undo, search by meaning, AI summaries and a weekly digest of your work, weekly cleanup, Drive backups and API keys.</p></details>
         <details><summary>How do invites work?</summary>
           <p>Share your link. When a friend joins and adds their first AI app, you both get a month of Pro free.</p></details>
         <details><summary>What if I stop paying for Pro?</summary>
-          <p>You keep all your memories. Old versions go after 30 days, backups and cleanup stop, and API keys stop working.</p></details>
+          <p>You keep all your memories and work. Old versions go after 30 days, each piece of work keeps its newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints (older ones are folded into its summary), backups, cleanup and work summaries stop, and API keys stop working.</p></details>
       </div>
     </div>
   </section>
@@ -682,6 +722,197 @@ export function memoryCard(m: Memory): Html {
 
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+// --- Work threads -----------------------------------------------------------------
+// Ongoing work that assistants checkpoint and resume across apps (src/threads.ts).
+
+const STATUS_TAG: Record<string, Html> = {
+  active: html`<span class="tag said">Active</span>`,
+  dormant: html`<span class="tag assumed">Quiet for a while</span>`,
+  done: html`<span class="tag">Done</span>`
+};
+
+function threadCard(t: ThreadSummary, match?: ThreadHit["match"]): Html {
+  const next = t.last_body?.next_steps?.[0];
+  return html`<div class="card">
+    <div class="memory-text"><a href="/work/${t.id}">${t.title}</a></div>
+    ${t.summary_line ? html`<div class="meta"><span>${t.summary_line}</span></div>` : ""}
+    ${match
+      ? html`<div class="meta"><span>Matched a checkpoint from ${formatDate(match.created_at)} (${match.source}): ${match.state}</span></div>`
+      : next
+        ? html`<div class="meta"><span>Next: ${next}</span></div>`
+        : ""}
+    <div class="meta">
+      ${STATUS_TAG[statusLabel(t)]}
+      ${t.last_source ? html`<span>Last saved by ${t.last_source}</span>` : ""}
+      <span>${formatDate(t.updated_at)}</span>
+      <span>${t.checkpoints} checkpoint${t.checkpoints === 1 ? "" : "s"}</span>
+    </div>
+  </div>`;
+}
+
+const weekLabel = (week: string) =>
+  new Date(`${week}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+
+function digestCard(d: Digest, weeks: string[]): Html {
+  const others = weeks.filter((w) => w !== d.week).slice(0, 4);
+  return html`<section class="card thread-state digest">
+    <h2>Your week of ${weekLabel(d.week)}</h2>
+    ${d.overview ? html`<p>${d.overview}</p>` : ""}
+    <h3>Worked on</h3>
+    <ul>
+      ${d.threads.map(
+        (t) => html`<li>
+          <a href="/work/${t.id}">${t.title}</a>${t.status === "done" ? html` <span class="tag">Done</span>` : ""}: ${t.progress}
+          <span class="muted">(${t.checkpoints} checkpoint${t.checkpoints === 1 ? "" : "s"}, ${t.apps.join(", ")})</span>
+        </li>`
+      )}
+    </ul>
+    ${d.decisions.length ? html`<h3>Decided</h3><ul>${d.decisions.map((x) => html`<li>${x}</li>`)}</ul>` : ""}
+    ${d.stalled.length
+      ? html`<h3>Gone quiet</h3>
+          <ul>${d.stalled.map((t) => html`<li><a href="/work/${t.id}">${t.title}</a> <span class="muted">(last saved ${formatDate(t.updated_at)})</span></li>`)}</ul>`
+      : ""}
+    <p class="muted" style="font-size:.9rem">${d.overview ? "Written by AI from your checkpoints. " : ""}A new digest arrives every Monday.${others.length
+      ? html` Earlier weeks: ${others.map((w, i) => html`${i ? " · " : ""}<a href="/work?week=${w}">${weekLabel(w)}</a>`)}`
+      : ""}</p>
+  </section>`;
+}
+
+export interface WorkView {
+  threads: ThreadSummary[];
+  plan: Plan;
+  query?: string;
+  hits?: ThreadHit[];
+  digest?: Digest | null;
+  weeks?: string[];
+  /** Set when the search was refused by the rate limit. */
+  limited?: boolean;
+}
+
+export function threadsPage(v: WorkView): Html {
+  const { threads, plan, query } = v;
+  if (threads.length === 0 && !query) {
+    return layout(
+      "Work",
+      html`<div class="empty">
+        ${Crab("curious")}
+        <h1>No work saved yet</h1>
+        <p class="lead">When you're in the middle of something, ask your AI to <b>checkpoint</b> it. Then ask any of your other AI apps to <b>continue</b> it, on any device.</p>
+        <div class="row"><a class="btn btn-ghost" href="/docs#work">How it works</a></div>
+      </div>`,
+      { signedIn: true, current: "/work" }
+    );
+  }
+  const hits = v.hits ?? [];
+  const search = html`<form class="search" method="get" action="/work" role="search">
+    <input type="search" name="q" value="${query ?? ""}" placeholder="${plan === "pro" ? "Search your work by meaning or words" : "Search your work"}" aria-label="Search your work" maxlength="200">
+    <button class="btn btn-primary btn-small">Search</button>
+  </form>`;
+  if (query) {
+    return layout(
+      "Work",
+      html`<h1>Work in progress</h1>
+        ${search}
+        ${v.limited
+          ? html`<p>Too many searches in a row. Try again in a minute.</p>`
+          : html`<p class="muted">${hits.length} thread${hits.length === 1 ? " matches" : "s match"} “${query}”. <a href="/work">Clear</a></p>
+              ${hits.length === 0
+                ? html`<p style="margin-top:20px">Nothing matches. ${plan === "pro" ? "Try other words." : html`Try other words. <a href="/account">Pro</a> also searches by meaning.`}</p>`
+                : hits.map((h) => threadCard(h.thread, h.match))}`}`,
+      { signedIn: true, current: "/work" }
+    );
+  }
+  const digest =
+    plan === "pro"
+      ? v.digest
+        ? digestCard(v.digest, v.weeks ?? [])
+        : html`<p class="muted" style="font-size:.9rem;margin-top:12px">Your weekly digest of what you worked on arrives on Monday.</p>`
+      : html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="/account">Pro</a> adds a weekly digest of your work and search by meaning.</p>`;
+  return layout(
+    "Work",
+    html`<h1>Work in progress</h1>
+      <p class="muted">Work your AI apps saved so another app can carry on. Ask any of them to “continue” one.</p>
+      ${search}
+      ${digest}
+      ${threads.map((t) => threadCard(t))}`,
+    { signedIn: true, current: "/work" }
+  );
+}
+
+const list = (title: string, xs?: string[]) =>
+  xs?.length ? html`<h3>${title}</h3><ul>${xs.map((x) => html`<li>${x}</li>`)}</ul>` : "";
+const verbatimBlocks = (vs?: { label?: string; text: string }[]) =>
+  vs?.length ? html`<h3>Exact text</h3>${vs.map((v) => html`${v.label ? html`<p class="muted">${v.label}</p>` : ""}<pre>${v.text}</pre>`)}` : "";
+
+export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan): Html {
+  const real = checkpoints.filter((c) => c.id !== CARRIED_ID);
+  const m = checkpoints.length ? mergeCheckpoints(checkpoints) : null;
+  const done = t.status === "done";
+  return layout(
+    t.title,
+    html`<p class="muted"><a href="/work">← Work</a></p>
+      <h1>${t.title}</h1>
+      <div class="meta">${STATUS_TAG[statusLabel(t)]}<span>Started ${formatDate(t.created_at)}</span><span>Updated ${formatDate(t.updated_at)}</span></div>
+      ${t.summary
+        ? html`<section class="card thread-state">
+            <h2>Story so far</h2>
+            <p>${t.summary}</p>
+            <p class="muted" style="font-size:.9rem">Written by AI from the checkpoints below${t.summary_until && real.some((c) => c.created_at > t.summary_until!) ? ", before the newest ones" : ""}. It updates after new checkpoints.</p>
+          </section>`
+        : plan === "free" && real.length >= 3
+          ? html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="/account">Pro</a> adds an AI summary of long threads.</p>`
+          : ""}
+      ${m
+        ? html`<section class="card thread-state">
+            <h2>Where it stands</h2>
+            ${m.goal ? html`<p><b>Goal:</b> ${m.goal.value as string}</p>` : ""}
+            <p>${m.latest.body.state}</p>
+            ${list("Next steps", m.next_steps?.value as string[] | undefined)}
+            ${list("Open questions", m.open_questions?.value as string[] | undefined)}
+            ${list("Decisions", m.decisions)}
+            ${verbatimBlocks(m.verbatim)}
+            ${list("Links and files", m.artifacts)}
+            <p class="muted" style="font-size:.9rem">This is what an AI app sees when you ask it to continue.</p>
+          </section>`
+        : html`<p>No checkpoints yet.</p>`}
+      ${real.length
+        ? html`<section>
+            <h2>Timeline</h2>
+            ${real.map(
+              (c) => html`<details class="card thread-state">
+                <summary>${formatDate(c.created_at)}, ${c.created_at.slice(11, 16)} UTC · ${c.source}</summary>
+                <p>${c.body.state}</p>
+                ${list("Decisions", c.body.decisions)}
+                ${list("Open questions", c.body.open_questions)}
+                ${list("Next steps", c.body.next_steps)}
+                ${verbatimBlocks(c.body.verbatim)}
+                ${list("Links and files", c.body.artifacts)}
+              </details>`
+            )}
+            ${t.carried
+              ? html`<p class="muted" style="font-size:.9rem">${plan === "pro"
+                  ? "Older checkpoints are summarised above."
+                  : html`Free keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints. Older ones are folded into “Where it stands”, so nothing important is lost. <a href="/account">Pro</a> keeps the full timeline.`}</p>`
+              : ""}
+          </section>`
+        : ""}
+      <div class="row" style="margin-top:24px">
+        <form class="inline" method="post" action="/work/${t.id}/status">
+          <input type="hidden" name="status" value="${done ? "active" : "done"}">
+          <button class="btn btn-ghost btn-small">${done ? "Reopen" : "Mark as done"}</button>
+        </form>
+        <details class="edit">
+          <summary>Delete</summary>
+          <form method="post" action="/work/${t.id}/delete">
+            <p>This deletes the thread and all its checkpoints for good.</p>
+            <button class="btn btn-small">Delete this thread</button>
+          </form>
+        </details>
+      </div>`,
+    { signedIn: true, current: "/work" }
+  );
+}
 
 // --- Import ---------------------------------------------------------------------
 
@@ -1127,8 +1358,16 @@ export function docsPage(site: Site): Html {
         <li><strong>Remember</strong>: save new lasting facts, such as a preference, a project update or a decision.</li>
         <li><strong>Update memory</strong> and <strong>Merge memories</strong>: replace a fact that changed, or combine duplicates. On Pro, old versions are kept in your history.</li>
         <li><strong>Forget memory</strong>: remove a memory when you ask.</li>
+        <li><strong>Checkpoint work</strong>, <strong>Resume work</strong> and <strong>List work threads</strong>: save where a piece of work stands and pick it up in another app (below).</li>
       </ul>
       <p>Assistants are told not to save health details, passwords, secrets or one-off tasks.</p>
+      <h2 id="work">Carry work between apps</h2>
+      <p>Start something in one AI app and finish it in another, on any device. When you're stopping, say <strong>“checkpoint”</strong> (or “save where we are”). The assistant saves where the work stands: the goal, what's done, decisions and why, open questions, next steps, and exact text worth keeping, like an error message. Later, in any connected app, say <strong>“continue the …”</strong> with a few words of what you were doing.</p>
+      <p>Each piece of work is a thread on your <a href="/work">Work</a> page, where you can read every checkpoint, mark it done or delete it. A later checkpoint only needs what changed: decisions and exact text from earlier ones are kept. Free keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints of each thread and folds older ones into the thread's summary; Pro keeps the full timeline.</p>
+      <p>Can't remember what a thread was called? Describe it instead: “continue that login bug from last week”. Context looks through everything your threads hold, and on Pro it matches what you mean, not only the words. The Work page has the same search.</p>
+      ${site.source
+        ? html`<p>In Claude Code and Codex, a <code>/checkpoint</code> skill and Claude Code hooks can save checkpoints for you: see <a href="${site.source}/tree/main/integrations">integrations</a> in the source code.</p>`
+        : ""}
       <h2>Plans</h2>
       <ul>
         <li><strong>Free:</strong> no set limit on memories for personal use (fair use is up to ${MAX}). Edits replace the old version and forgotten memories are deleted for good.</li>
@@ -1136,6 +1375,9 @@ export function docsPage(site: Site): Html {
           <ul>
             <li><strong>Full history:</strong> every edited, merged or forgotten memory is kept, and you can restore any of them from the History page.</li>
             <li><strong>Search by meaning:</strong> your AI apps find memories that match what you mean, not only the words you used. A search for “dinner ideas” finds “Is vegetarian”.</li>
+            <li><strong>AI summaries of your work:</strong> long work threads get a short “story so far” and a one-line status, written by AI from their checkpoints, so any app you continue in gets up to speed quickly.</li>
+            <li><strong>Weekly digest:</strong> every Monday, your Work page sums up the week before: what you worked on and in which apps, what got decided, and which threads have gone quiet.</li>
+            <li><strong>Search your work by meaning:</strong> find a thread by describing it, even when it never used those words.</li>
             <li><strong>Automatic cleanup:</strong> once a week, Context suggests combining memories that repeat each other and forgetting ones that are out of date. You approve each change, or let it combine repeats by itself.</li>
             <li><strong>Google Drive backups:</strong> a daily or weekly copy of your memories in a folder in your own Drive.</li>
             <li><strong>API keys:</strong> use Context from scripts and from AI tools that take a key (see below).</li>
@@ -1171,7 +1413,7 @@ export function docsPage(site: Site): Html {
             <p>Found a security problem? See <a href="${site.source}/blob/main/SECURITY.md">SECURITY.md</a>.</p>`
         : ""}
       <h2>Your data</h2>
-      <p>Export everything as JSON or Markdown from the Memories page, and delete your account and all memories from the Account page. See the <a href="/privacy">Privacy Policy</a>.</p>
+      <p>Export everything as JSON (memories and work threads) or Markdown (memories) from the Memories page, and delete your account and all memories from the Account page. See the <a href="/privacy">Privacy Policy</a>.</p>
       <h2>Help</h2>
       <p>Email <a href="mailto:${site.email}">${site.email}</a>.</p>
     </div>`
@@ -1201,11 +1443,12 @@ export function privacyPage(site: Site): Html {
     "Privacy Policy",
     html`<div class="legal">
       <h1>Privacy Policy</h1>
-      <p class="muted">Last updated 22 November 2026. Context (keepyourcontext.com) is operated by ${site.company} ("we").</p>
+      <p class="muted">Last updated 9 December 2026. Context (keepyourcontext.com) is operated by ${site.company} ("we").</p>
       <h2>What we collect</h2>
       <ul>
         <li><strong>Account:</strong> your Google account's email address and its stable account ID, used only to sign you in. We don't receive your Google password, contacts or any other Google data.</li>
         <li><strong>Memories:</strong> the facts you or your connected AI assistants save, with their category, whether you stated them or an assistant inferred them, which assistant saved or edited them, and dates. On Pro, edited, merged and forgotten memories are kept as history in your account; on the free plan they're deleted when they change.</li>
+        <li><strong>Work threads:</strong> summaries of ongoing work that your connected AI assistants save so another assistant can continue it (where the work stands, decisions, next steps and short passages of exact text such as error messages), with which assistant saved each one and when. Common password and key formats are removed before saving. The free plan keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints of each thread and folds older ones into the thread's summary; Pro keeps them all.</li>
         <li><strong>Invites:</strong> if you join through someone's invite link, we record which account invited you, so we can give you both free Pro. The link leaves a cookie with the invite code for up to 30 days. People who invite you see only how many friends joined, not who.</li>
         <li><strong>Billing (Pro only):</strong> payments are handled by Stripe, through its Link service, which is the seller of record. We never see your card details; we keep only the Stripe customer and subscription IDs needed to know your plan.</li>
         <li><strong>API keys (Pro):</strong> a name and a scrambled form (hash) of each key you create, and when it was last used. We can't read the keys themselves.</li>
@@ -1216,15 +1459,15 @@ export function privacyPage(site: Site): Html {
       </ul>
       <h2>How we use it</h2>
       <p>Only to provide Context: to show you your memories and to give them to the AI assistants you've connected, when they ask. We don't sell your data, use it for advertising, or use it to train AI models.</p>
-      <p>On Pro, two features process your memories with AI models run by Cloudflare (Workers AI) on our behalf. Search by meaning turns each memory into a list of numbers (an embedding) that we store so searches can match meaning. Weekly cleanup sends your memories to a model that suggests repeats and outdated facts. Neither is used to train models, and embeddings are deleted along with their memories.</p>
+      <p>On Pro, four features process your data with AI models run by Cloudflare (Workers AI) on our behalf. Search by meaning turns each memory and each work checkpoint into a list of numbers (an embedding) that we store so searches can match meaning. Weekly cleanup sends your memories to a model that suggests repeats and outdated facts. Work summaries send the checkpoints of a work thread to a model that writes a short summary of it, which we store with the thread. The weekly digest sends the checkpoints you saved that week to a model that writes a short account of your week, which we store with your account. None of these is used to train models, embeddings are deleted along with their memories and checkpoints, summaries along with their threads, and digests along with your account.</p>
       <h2>Who it's shared with</h2>
       <ul>
         <li><strong>AI assistants you connect</strong> (for example Claude, ChatGPT, Gemini or Grok) receive memories when they read your Context. What they do with it is governed by their own privacy policies.</li>
-        <li><strong>Service providers:</strong> Cloudflare hosts the service, stores the data and runs the AI models behind Pro search and cleanup; Google provides sign-in, and stores your backups in your own Drive if you connect it; Stripe processes Pro payments and receives your email address when you subscribe.</li>
+        <li><strong>Service providers:</strong> Cloudflare hosts the service, stores the data and runs the AI models behind Pro search, cleanup, work summaries and weekly digests; Google provides sign-in, and stores your backups in your own Drive if you connect it; Stripe processes Pro payments and receives your email address when you subscribe.</li>
         <li>Authorities, only where the law requires it.</li>
       </ul>
       <h2>How long we keep it</h2>
-      <p>Until you delete it. If Pro ends (paid or free from invites), your history is kept for 30 days, then deleted (your current memories stay). Deleting your account (Account page) permanently removes your account, every memory and its history, your API keys and Drive connection, and revokes every connected assistant at once. Backups already in your Google Drive are yours, and stay there until you delete them. Copies in our provider's backups expire within 30 days.</p>
+      <p>Until you delete it. If Pro ends (paid or free from invites), your history is kept for 30 days, then deleted (your current memories stay). Deleting your account (Account page) permanently removes your account, every memory and its history, your work threads and weekly digests, your API keys and Drive connection, and revokes every connected assistant at once. Backups already in your Google Drive are yours, and stay there until you delete them. Copies in our provider's backups expire within 30 days.</p>
       <h2>Your rights</h2>
       <p>You can view, correct, export (JSON or Markdown) and delete your data yourself at any time. For any other request, including access, objection or questions, email <a href="mailto:${site.email}">${site.email}</a>.</p>
       <h2 id="google">Google user data</h2>
@@ -1254,23 +1497,23 @@ export function termsPage(site: Site): Html {
     "Terms of Service",
     html`<div class="legal">
       <h1>Terms of Service</h1>
-      <p class="muted">Last updated 22 November 2026. These terms are between you and ${site.company} ("we"), the operator of Context (keepyourcontext.com).</p>
+      <p class="muted">Last updated 9 December 2026. These terms are between you and ${site.company} ("we"), the operator of Context (keepyourcontext.com).</p>
       <h2>The service</h2>
-      <p>Context stores facts about you and makes them available to the AI assistants you connect. It is provided as is, and may change or be discontinued. We'll give reasonable notice before shutting it down so you can export your data, and refund any unused prepaid Pro time.</p>
+      <p>Context stores facts about you, and checkpoints of work in progress, and makes them available to the AI assistants you connect. It is provided as is, and may change or be discontinued. We'll give reasonable notice before shutting it down so you can export your data, and refund any unused prepaid Pro time.</p>
       ${site.source
         ? html`<p>Context's source code is published at <a href="${site.source}">${site.source.replace(/^https:\/\//, "")}</a> under the <a href="${site.source}/blob/main/LICENSE.md">O'Saasy License</a>, which lets you read, change and run your own copy, but not offer it to others as a competing hosted service. These terms cover the hosted service at keepyourcontext.com.</p>`
         : ""}
       <h2>Plans and payment</h2>
-      <p>Both plans are for personal use. The free plan keeps your current memories without history. Pro (${PRO_PRICE_LABEL.month} or ${PRO_PRICE_LABEL.year}, including any VAT or sales tax; prices may be shown in your local currency) also keeps your full history and adds search by meaning, weekly cleanup suggestions, Google Drive backups and personal API keys. Cleanup suggestions are made by an AI model and can be wrong, so check them before applying; applied changes can be undone from History. API keys are for your own use; keep them secret, as anyone with a key can read and change your memories. Pro is sold through Stripe's Link service, which is the seller of record and handles payment, receipts, taxes and payment support under its own terms.</p>
-      <p>Pro renews automatically until you cancel. You can cancel at any time from the Account page or Link; Pro continues until the end of the period you've paid for. Afterwards your account moves to the free plan: your memories stay, your history is deleted after 30 days, and backups, cleanup and API keys stop working. Refunds follow Link's refund policy and your statutory rights.</p>
+      <p>Both plans are for personal use. The free plan keeps your current memories without history, and the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints of each work thread, with older ones folded into the thread's summary. Pro (${PRO_PRICE_LABEL.month} or ${PRO_PRICE_LABEL.year}, including any VAT or sales tax; prices may be shown in your local currency) also keeps your full history and every checkpoint, and adds search by meaning, AI summaries and a weekly digest of your work, weekly cleanup suggestions, Google Drive backups and personal API keys. Cleanup suggestions, work summaries and digests are written by an AI model and can be wrong, so check them before relying on them; applied cleanup changes can be undone from History. API keys are for your own use; keep them secret, as anyone with a key can read and change your memories. Pro is sold through Stripe's Link service, which is the seller of record and handles payment, receipts, taxes and payment support under its own terms.</p>
+      <p>Pro renews automatically until you cancel. You can cancel at any time from the Account page or Link; Pro continues until the end of the period you've paid for. Afterwards your account moves to the free plan: your memories and work threads stay, your history is deleted after 30 days, each work thread keeps its newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints from its next checkpoint on, and backups, cleanup, work summaries, digests and API keys stop working. Refunds follow Link's refund policy and your statutory rights.</p>
       <h2>Invites</h2>
       <p>When someone who is new to Context signs up with your invite link and approves their first AI assistant, you each get 30 days of Pro free. You can earn up to ${MAX_REFERRAL_REWARDS} periods of 30 days this way. If you already pay for Pro, your free days are saved and start when your paid subscription ends. Free Pro has no cash value and can't be exchanged or transferred. We may withhold or remove free Pro gained through fake, duplicate or automated accounts, and may change or end the invite programme, without affecting free Pro already earned honestly.</p>
       <h2>Your account</h2>
       <p>You need a Google account and must be at least 16. You're responsible for what you and your connected assistants save, and for approving only assistants you trust.</p>
       <h2>Your content</h2>
-      <p>Your memories are yours. You give us permission to store them and send them to the assistants you connect, only to provide the service. Don't save other people's sensitive data without their consent, or anything illegal.</p>
+      <p>Your memories and work threads are yours. You give us permission to store them and send them to the assistants you connect, only to provide the service. Don't save other people's sensitive data without their consent, or anything illegal.</p>
       <h2>Fair use</h2>
-      <p>There's no set limit on memories for normal personal use. To protect the service, an account can hold up to ${MAX} memories, and ${MAX_TOTAL_ROWS.toLocaleString("en")} including Pro history. Don't attempt to access other accounts, disrupt the service, fill it automatically with bulk data, or use it to store secrets such as passwords. We may suspend accounts that break these terms.</p>
+      <p>There's no set limit on memories for normal personal use. To protect the service, an account can hold up to ${MAX} memories, and ${MAX_TOTAL_ROWS.toLocaleString("en")} including Pro history, and up to ${MAX_CHECKPOINTS.toLocaleString("en")} work checkpoints. Don't attempt to access other accounts, disrupt the service, fill it automatically with bulk data, or use it to store secrets such as passwords. We may suspend accounts that break these terms.</p>
       <h2>AI assistants</h2>
       <p>Connected assistants are third-party services with their own terms. Assistants decide what to save and can make mistakes; review your memories from time to time.</p>
       <h2>Liability</h2>
@@ -1350,7 +1593,7 @@ function planSection(a: AccountInfo): Html {
   return html`${a.upgraded ? html`<p class="warn">Thanks! Your payment is being confirmed. Refresh this page in a few seconds.</p>` : ""}
     <p>You're on the <strong>free plan</strong>.</p>
     ${leftover}
-    ${upgradeButtons(a, "Pro adds the undo button, search by meaning, weekly cleanup, Google Drive backups and API keys.")}
+    ${upgradeButtons(a, "Pro adds the undo button, search by meaning, AI summaries and a weekly digest of your work, weekly cleanup, Google Drive backups and API keys.")}
     <p class="muted" style="margin-top:12px">Or get Pro free: <a href="/invite">invite a friend</a>.</p>
     ${manage}`;
 }

@@ -19,6 +19,21 @@ import {
 } from "./memories";
 import { recordAiSave } from "./funnel";
 import { hybridSearch } from "./semantic";
+import { searchThreads, type ThreadHit } from "./thread-search";
+import {
+  addCheckpoint,
+  carriedCheckpoint,
+  findThreads,
+  formatResume,
+  formatThreadLine,
+  getCheckpoints,
+  getThread,
+  listThreads,
+  PRO_RESUME_WINDOW,
+  resumeWindow,
+  type CheckpointBody,
+  type Thread
+} from "./threads";
 
 // These instructions are the main lever for "automatic sync": providers show them to the
 // model, and the model decides when to call us. Expect to iterate on this text a lot.
@@ -29,6 +44,8 @@ READ: When personal background would improve your answer (their instructions for
 WRITE: When the user reveals something durable about themselves (a preference, a decision and why, a goal, a project update, an important person, a change of mind), save it with remember. Rules they give for how assistants should behave (tone, format, always/never, corrections) go in the instructions category; always honor saved instructions. Save meaning, not transcripts: one short, self-contained sentence per memory, written in the third person ("Prefers direct flights from Heathrow"). Mark explicit=true only when the user actually stated it; anything you inferred is explicit=false. Do not save health or medical details (conditions, diagnoses, symptoms, medications, treatments, allergies), secrets or passwords, one-off tasks, or things only relevant to this conversation.
 
 CHANGES: If a new fact contradicts an existing memory, call update_memory on the old one instead of adding a duplicate. If several memories say the same thing, combine them with merge_memories. If the user asks to forget something, call forget_memory.
+
+WORK: Threads carry ongoing work between the user's AI apps. When the user wants to continue or pick up something ("continue the Grok import", "where was I with the trip?"), call resume. When they say checkpoint, save progress, or that they'll continue elsewhere, and at the natural end of a substantial working session, call checkpoint, written so an assistant that has never seen this conversation can carry on.
 
 SYNC: If the user says "sync Context" (or similar), review this whole conversation, search_context for related existing memories, then save everything new in a single remember call and fix outdated ones with update_memory. Finish with a one-line summary of what changed.`;
 
@@ -49,7 +66,9 @@ Reading: search_context finds memories relevant to a question, and get_context g
 
 Saving: remember saves short facts about the user that are likely to matter later, such as a preference, a decision, a goal or a project update. Each memory is one self-contained sentence in the third person, not a transcript. explicit=true means the user stated it; false means it was inferred. Context is not for health or medical details, passwords or other secrets, one-off tasks, or details that only matter in the current conversation.
 
-Changes: update_memory replaces a memory whose fact has changed, merge_memories combines duplicates, and forget_memory removes a memory the user wants gone. If the user asks to sync Context, the lasting facts from the conversation can be saved in one remember call, with update_memory for anything that changed.`;
+Changes: update_memory replaces a memory whose fact has changed, merge_memories combines duplicates, and forget_memory removes a memory the user wants gone. If the user asks to sync Context, the lasting facts from the conversation can be saved in one remember call, with update_memory for anything that changed.
+
+Ongoing work: threads carry a piece of work between the user's AI apps. resume returns where the user left off on a thread, possibly in another app, and checkpoint saves where the work stands now, for example when the user asks to save progress or says they'll continue elsewhere.`;
 
 const CLAUDE_COPY = {
   search:
@@ -58,6 +77,23 @@ const CLAUDE_COPY = {
     "Get an overview of the user's long-term memory, grouped by category: instructions (how the user has asked assistants to respond), about me, preferences, projects, people, goals, decisions and current. Useful at the start of a personal conversation. Optionally limit to one category.",
   remember:
     "Save lasting facts about the user to their long-term memory, so their other assistants can use them too: a preference, decision, goal, project update, important person or change of mind, or how the user wants assistants to respond (category instructions). Batch the facts from one conversation into a single call. For a fact that changes or contradicts an existing memory, use update_memory instead: it saves the new version itself, so calling remember for the same fact creates a duplicate. Not for health or medical details (conditions, diagnoses, symptoms, medications, treatments, allergies), passwords or other secrets."
+};
+
+const THREAD_COPY = {
+  checkpoint: {
+    default:
+      "Save where a piece of the user's ongoing work stands, so they can pick it up in another AI app, on another device, or after this chat ends. Call this when the user says checkpoint, save progress or that they'll continue elsewhere, and at the natural end of a substantial working session (a decision made, a task finished or paused). Pass thread_id to add to an existing thread (ids come from resume, list_threads or get_context), or a short title to start one; an active thread with the same title is reused. Write for an assistant that has never seen this conversation: state says concretely where things stand; decisions include why and what was rejected; exact strings that must survive word for word (error messages, commands, code, the user's own wording of a requirement) go in verbatim. Later checkpoints only need what's new or changed: earlier decisions, verbatim strings and artifacts are kept, and goal, next steps and open questions carry over until replaced. Set status done when the work is finished. Never include passwords, API keys or other secrets, or health details.",
+    claude:
+      "Save where a piece of the user's ongoing work stands, so they can continue it later in another AI app or on another device. Useful when the user asks to checkpoint or save progress, or says they'll continue elsewhere. Takes thread_id to add to an existing thread, or a short title to start one (an active thread with the same title is reused). A checkpoint is written for an assistant that hasn't seen this conversation: where things stand, decisions with their reasons and rejected options, open questions, next steps, and exact strings (errors, commands, code, the user's wording) in verbatim. A later checkpoint only needs what's new or changed: earlier decisions, verbatim strings and artifacts are kept, and goal, next steps and open questions carry over until replaced. status done marks the work finished. Not for passwords, API keys or other secrets, or health details."
+  },
+  resume: {
+    default:
+      "Continue the user's ongoing work from where they left off, in this or another AI app. Call this when the user wants to continue, pick up or get back to something ('continue the Grok import', 'where was I with the trip?'), or mentions work they did elsewhere. Pass a thread id, or a few words about the work (its title or what it was about); with neither, it lists active threads to choose from. Returns the latest checkpoint in full, earlier ones in brief and related memories. Then carry on from the next steps, and don't redo or reopen what was already decided unless the user asks.",
+    claude:
+      "Get where the user left off on a piece of ongoing work, possibly saved from another AI app: the latest checkpoint in full, earlier ones in brief, and related memories. Takes a thread id or a few words about the work (its title or what it was about); without either, lists active threads. Useful when the user wants to continue or pick up work."
+  },
+  list:
+    "List the user's work threads (ongoing work they move between AI apps), most recently updated first, with ids, status and the next step. Use resume to open one."
 };
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -90,7 +126,15 @@ export function sourceLabel(clientName: string | undefined): string {
   return clientName?.slice(0, 40) || "AI assistant";
 }
 
+/** A thread found by search; a match by meaning says which checkpoint it was about. */
+function formatThreadHit(h: ThreadHit): string {
+  const line = formatThreadLine(h.thread);
+  return h.match ? `${line}\n  matched: ${h.match.created_at.slice(0, 10)} via ${h.match.source}: ${h.match.state}` : line;
+}
+
 const GET_CONTEXT_LIMIT = 150;
+const SEARCH_THREADS_LIMIT = 3;
+const ACTIVE_WORK_LIMIT = 5;
 
 export function buildMcpServer(env: Env, props: AuthProps): McpServer {
   const { userId } = props;
@@ -115,10 +159,14 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
     },
     async ({ query, limit }) => {
       const [memories, plan] = await Promise.all([listActive(env.DB, userId), getPlan(env.DB, userId)]);
-      // Pro searches by meaning as well as by words.
-      const hits = plan === "pro" ? await hybridSearch(env, userId, memories, query, limit) : searchMemories(memories, query, limit);
-      if (hits.length === 0) return text("No matching memories. Try a broader query, or get_context for an overview.");
-      return text(hits.map(formatMemory).join("\n"));
+      // Pro searches by meaning as well as by words, in memories and in work threads.
+      const [hits, threads] = await Promise.all([
+        plan === "pro" ? hybridSearch(env, userId, memories, query, limit) : Promise.resolve(searchMemories(memories, query, limit)),
+        searchThreads(env, userId, plan, query, SEARCH_THREADS_LIMIT)
+      ]);
+      const work = threads.length ? `## Work threads (use resume with an id to continue)\n${threads.map(formatThreadHit).join("\n")}` : "";
+      if (hits.length === 0) return text(work ? `No matching memories.\n\n${work}` : "No matching memories. Try a broader query, or get_context for an overview.");
+      return text(hits.map(formatMemory).join("\n") + (work ? `\n\n${work}` : ""));
     }
   );
 
@@ -133,13 +181,20 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
       annotations: { title: "Get Context overview", readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     async ({ category }) => {
-      const all = await listActive(env.DB, userId, category);
-      if (all.length === 0) return text("Context is empty so far. Save durable facts about the user with remember.");
+      const [all, open] = await Promise.all([
+        listActive(env.DB, userId, category),
+        category ? Promise.resolve([]) : listThreads(env.DB, userId, "open", ACTIVE_WORK_LIMIT)
+      ]);
+      // Ongoing work goes first: it's what the user is most likely to continue.
+      const work = open.length
+        ? `## Active work (use resume with an id to continue)\n${open.map(formatThreadLine).join("\n")}\n\n`
+        : "";
+      if (all.length === 0) return text(work + "Context is empty so far. Save durable facts about the user with remember.");
       // listActive sorts categories alphabetically; reorder first so the limit never cuts instructions.
       const ordered = all.sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category));
       const shown = ordered.slice(0, GET_CONTEXT_LIMIT);
       const more = all.length > shown.length ? `\n\n(${all.length - shown.length} more; use search_context.)` : "";
-      return text(formatGrouped(shown) + more);
+      return text(work + formatGrouped(shown) + more);
     }
   );
 
@@ -240,6 +295,125 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
       const m = await getActive(env.DB, userId, id);
       if (!m || !(await forgetMemory(env.DB, userId, id))) return text(`No active memory with id ${id}.`);
       return text(`Forgotten: ${m.content}`);
+    }
+  );
+
+  // --- Threads: ongoing work carried between apps (src/threads.ts) ---
+
+  const line = z.string().min(1).max(600);
+  server.registerTool(
+    "checkpoint",
+    {
+      title: "Checkpoint work",
+      description: claude ? THREAD_COPY.checkpoint.claude : THREAD_COPY.checkpoint.default,
+      inputSchema: z.object({
+        thread_id: z.string().optional().describe("Add to this existing thread."),
+        title: z
+          .string()
+          .min(3)
+          .max(120)
+          .optional()
+          .describe("Start a thread (or reuse the active one with this exact title), e.g. 'Grok import for Context'. Ignored when thread_id is set."),
+        goal: z.string().max(600).optional().describe("What this piece of work is trying to achieve. Worth setting on a thread's first checkpoint."),
+        state: z.string().min(10).max(4000).describe("Where things stand right now, concretely: what's done, what's in progress, what was just tried and what happened."),
+        decisions: z.array(line).max(20).optional().describe("Each decision with why, and the options rejected."),
+        open_questions: z.array(line).max(20).optional(),
+        next_steps: z.array(line).max(20).optional().describe("Concrete, in order."),
+        verbatim: z
+          .array(z.object({ label: z.string().max(120).optional(), text: z.string().min(1).max(2000) }))
+          .max(10)
+          .optional()
+          .describe("Exact strings that must survive word for word: error messages, commands, code, the user's own wording of a requirement."),
+        artifacts: z
+          .array(line)
+          .max(20)
+          .optional()
+          .describe("Where the work lives: repo and branch, files, commits, PR or doc URLs, and descriptions of images shared."),
+        status: z.enum(["active", "done"]).optional().describe("done when the work is finished; active to reopen a finished thread.")
+      }),
+      annotations: { title: "Checkpoint work", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+    },
+    async ({ thread_id, title, status, ...fields }) => {
+      const plan = await getPlan(env.DB, userId);
+      const res = await addCheckpoint(env.DB, userId, plan, { threadId: thread_id, title, status }, fields as CheckpointBody, source);
+      if (!res.ok) return { ...text(res.error), isError: true };
+      const verb = res.created ? "Started thread" : "Checkpoint added to";
+      const done = res.thread.status === "done" ? " It's marked done." : "";
+      return text(
+        `${verb} "${res.thread.title}" [${res.thread.id}].${done} Use thread_id ${res.thread.id} for later checkpoints in this conversation, with only what's new or changed; any of the user's AI apps can continue it with resume.`
+      );
+    }
+  );
+
+  server.registerTool(
+    "resume",
+    {
+      title: "Resume work",
+      description: claude ? THREAD_COPY.resume.claude : THREAD_COPY.resume.default,
+      inputSchema: z.object({
+        thread: z.string().max(200).optional().describe("A thread id, or a few words about the work: its title or what it was about. Leave out to list active threads.")
+      }),
+      annotations: { title: "Resume work", readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+    },
+    async ({ thread }) => {
+      const q = thread?.trim();
+      let match: Thread | null = q ? await getThread(env.DB, userId, q) : null;
+      if (!match) {
+        const candidates = q ? await findThreads(env.DB, userId, q) : [];
+        if (candidates.length === 1) match = candidates[0];
+        else if (q && candidates.length === 0) {
+          // No title matches: look through what the threads hold (by meaning too, on Pro).
+          const found = await searchThreads(env, userId, await getPlan(env.DB, userId), q, 5);
+          if (found.length === 0) {
+            return text(`No thread matches "${q}". Call resume without a thread to see active ones, or search_context for related memories.`);
+          }
+          return text(
+            `No thread title matches "${q}", but these threads mention it; ask the user which one if it's not clear, then resume it by id:\n${found.map(formatThreadHit).join("\n")}`
+          );
+        } else {
+          const ids = new Set(candidates.map((t) => t.id));
+          const list = q
+            ? (await listThreads(env.DB, userId, "all", 50)).filter((t) => ids.has(t.id)).slice(0, 10)
+            : await listThreads(env.DB, userId, "active", 10);
+          if (list.length === 0) {
+            return text(
+              q
+                ? `No thread matches "${q}". Call resume without a thread to see active ones, or search_context for related memories.`
+                : "No ongoing work saved yet. Threads are started with checkpoint."
+            );
+          }
+          const lead = q ? `Several threads match "${q}"; ask the user which one, then resume it by id:` : "Active threads; ask the user which one to continue if it's not clear, then resume it by id:";
+          return text(`${lead}\n${list.map(formatThreadLine).join("\n")}`);
+        }
+      }
+      const [checkpoints, memories, plan] = await Promise.all([
+        getCheckpoints(env.DB, userId, match.id, PRO_RESUME_WINDOW),
+        listActive(env.DB, userId),
+        getPlan(env.DB, userId)
+      ]);
+      // Checkpoints past the window live on in the carried record (see compact in threads.ts).
+      const window = checkpoints.slice(0, resumeWindow(plan));
+      if (match.carried && match.carried_until) window.push(carriedCheckpoint(match.id, match.carried, match.carried_until));
+      const hits = plan === "pro" ? await hybridSearch(env, userId, memories, match.title, 5) : searchMemories(memories, match.title, 5);
+      return text(formatResume(match, window, hits.map(formatMemory).join("\n")));
+    }
+  );
+
+  server.registerTool(
+    "list_threads",
+    {
+      title: "List work threads",
+      description: THREAD_COPY.list,
+      inputSchema: z.object({
+        status: z.enum(["active", "done", "all"]).default("active"),
+        limit: z.number().int().min(1).max(50).default(20)
+      }),
+      annotations: { title: "List work threads", readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+    },
+    async ({ status, limit }) => {
+      const list = await listThreads(env.DB, userId, status, limit);
+      if (list.length === 0) return text(status === "active" ? "No active threads. Threads are started with checkpoint." : "No threads.");
+      return text(list.map(formatThreadLine).join("\n"));
     }
   );
 

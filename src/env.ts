@@ -8,6 +8,8 @@ export interface Env {
   AI?: Ai;
   /** Vectorize index of memory embeddings (Pro semantic search). Optional, like AI. */
   VECTORS?: VectorizeIndex;
+  /** Vectorize index of checkpoint embeddings (Pro search by meaning across work threads). Optional, like AI. */
+  THREAD_VECTORS?: VectorizeIndex;
   /** Per-account request limit for /mcp and /api/v1 (see ratelimits in wrangler.jsonc). Optional:
    *  without it, requests aren't rate limited. */
   RATE_LIMIT?: RateLimit;

@@ -26,6 +26,16 @@
 		{
 			"binding": "VECTORS",
 			"index_name": "context-memories"
+		},
+		// Checkpoint embeddings for search by meaning across work threads (Pro). Same setup.
+		{
+			"binding": "THREAD_VECTORS",
+			"index_name": "context-threads"
+		},
+		{
+			"binding": "VECTORIZE",
+			"index_name": "context-threads",
+			"remote": true
 		}
 	],
 	// Per-account request limit on /mcp and /api/v1: 120 requests a minute, counted in Cloudflare's
@@ -34,7 +44,10 @@
 		{
 			"name": "RATE_LIMIT",
 			"namespace_id": "1001",
-			"simple": { "limit": 120, "period": 60 }
+			"simple": {
+				"limit": 120,
+				"period": 60
+			}
 		}
 	],
 	"kv_namespaces": [
@@ -80,11 +93,15 @@
 	//   03:17 UTC daily: delete free accounts' history after its 30-day grace period, and prune vectors.
 	//   :07 hourly: Google Drive backups that are due (Pro).
 	//   :37 hourly: automatic cleanup passes that are due (Pro).
+	//   :47 hourly: AI summaries of work threads, and embeddings of new checkpoints (Pro).
+	//   :57 hourly: weekly digests that are due, from Monday 00:00 UTC (Pro).
 	"triggers": {
 		"crons": [
 			"17 3 * * *",
 			"7 * * * *",
-			"37 * * * *"
+			"37 * * * *",
+			"47 * * * *",
+			"57 * * * *"
 		]
 	},
 	"observability": {

@@ -7,7 +7,7 @@ const article: Article = {
   description:
     "Step-by-step: add a custom connector (remote MCP server) in ChatGPT, Claude, Gemini and Grok. Which plans allow it, Developer mode, and a worked example.",
   published: "2026-11-11",
-  updated: "2026-11-14",
+  updated: "2026-12-16",
   body: `
 <p><strong>The short version:</strong> every big AI app can now plug into outside tools through MCP. You paste a server address into the app's settings, sign in once, and you're done. In <strong>Claude</strong> it's under Connectors. In <strong>ChatGPT</strong> it's under Apps, with Developer mode. In <strong>Gemini</strong> it's Customize → Connectors → Custom. In <strong>Grok</strong> it's grok.com/connectors. Below are the steps for each, which plans allow it, and a real example you can follow.</p>
 
@@ -54,6 +54,7 @@ const article: Article = {
 <p>Official guide: <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Get started with custom connectors using remote MCP</a>.</p>
 
 <h2>ChatGPT</h2>
+<p><strong>Adding Context?</strong> You don't need any of this in ChatGPT: Context is in ChatGPT's plugin directory. <a href="https://chatgpt.com/plugins/plugin_asdk_app_6af55f7e7fa88191a0dd9331a8cd7b72">Open it in ChatGPT</a>, click <strong>Connect</strong>, then click <strong>Allow</strong> on the Context page. The steps below are for MCP servers that aren't in the directory.</p>
 <p>ChatGPT supports custom MCP servers through <strong>Developer mode</strong>, a beta feature for paid plans on ChatGPT web. It's not on the Free plan. OpenAI has moved these menus several times, so your screen may differ from the steps below.</p>
 <ol>
   <li>Open <a href="https://chatgpt.com">chatgpt.com</a> on the web and go to <strong>Settings</strong>.</li>

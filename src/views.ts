@@ -973,11 +973,13 @@ interface AppGuide {
   note?: string;
   /** Where the app keeps custom instructions, for Context's note. */
   settings: string;
+  /** Context's page in the app's own plugin directory. When set, the user installs from there and needs no Context link. */
+  listing?: string;
   /** A short screen recording in public/videos/, shown next to the steps once it exists. */
   video?: string;
 }
 
-// Checked in Claude's and ChatGPT's own interfaces on 26 Nov 2026. Gemini and Grok come from
+// Checked in Claude's interface on 26 Nov 2026, and ChatGPT's plugin directory on 16 Dec 2026. Gemini and Grok come from
 // their help pages and guides; check them in the apps before relying on them.
 export const APP_GUIDES: AppGuide[] = [
   {
@@ -995,13 +997,12 @@ export const APP_GUIDES: AppGuide[] = [
     id: "chatgpt",
     name: "ChatGPT",
     steps: [
-      "Go to chatgpt.com/plugins.",
-      "Click Add, then Add custom MCP server.",
-      "Name it Context and paste your Context link under Connection. Leave Authentication on OAuth.",
-      "Tick “I understand and want to continue”, then click Create as a plugin.",
-      "When ChatGPT sends you to Context, click Allow."
+      "Open Context in ChatGPT with the button above. If you search chatgpt.com/plugins instead, pick the Context by DialVia Limited.",
+      "Click Connect.",
+      "When ChatGPT sends you to Context, sign in if asked and click Allow."
     ],
-    settings: "Settings → Personalization → Custom instructions → ChatGPT → Edit"
+    settings: "Settings → Personalization → Custom instructions → ChatGPT → Edit",
+    listing: "https://chatgpt.com/plugins/plugin_asdk_app_6af55f7e7fa88191a0dd9331a8cd7b72"
   },
   {
     id: "gemini",
@@ -1033,7 +1034,7 @@ const mcpLink = (mcpUrl: string, id = "mcp-address") =>
   html`<div class="copy-row"><code id="${id}">${mcpUrl}</code><button class="btn btn-ghost btn-small" type="button" data-copy="${id}">Copy link</button></div>`;
 
 function guideSteps(app: AppGuide): Html {
-  return html`<ol class="app-steps">${app.steps.map((step) => html`<li>${step}</li>`)}</ol>
+  return html`${app.listing ? html`<p><a class="btn btn-primary" href="${app.listing}" target="_blank" rel="noopener">Open Context in ${app.name}</a></p>` : ""}<ol class="app-steps">${app.steps.map((step) => html`<li>${step}</li>`)}</ol>
     ${app.note ? html`<p class="muted" style="font-size:.92rem">${app.note}</p>` : ""}
     ${app.video ? html`<video src="${app.video}" controls muted playsinline preload="metadata" aria-label="How to add Context to ${app.name}"></video>` : ""}`;
 }
@@ -1041,8 +1042,8 @@ function guideSteps(app: AppGuide): Html {
 /** One app's steps, with the link to copy first. */
 function oneAppGuide(app: AppGuide, mcpUrl: string): Html {
   return html`<div class="app-guide">
-    <p>Copy your Context link:</p>
-    ${mcpLink(mcpUrl)}
+    ${app.listing ? "" : html`<p>Copy your Context link:</p>
+    ${mcpLink(mcpUrl)}`}
     ${guideSteps(app)}
   </div>`;
 }
@@ -1064,7 +1065,7 @@ function settingsNote(where: string, id: string): Html {
 
 // The public docs: every app, one after another.
 function connectSteps(mcpUrl: string): Html {
-  return html`<p>Copy your Context link, then follow the steps for your app.</p>
+  return html`<p>Follow the steps for your app. Claude, Gemini and Grok need your Context link:</p>
       ${mcpLink(mcpUrl)}
       ${APP_GUIDES.map((a) => html`<h3>${a.name}</h3>${guideSteps(a)}`)}
       <h3>Then add Context's note to its settings</h3>

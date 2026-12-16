@@ -65,7 +65,7 @@ import {
 } from "./views";
 import { ICON_SVG } from "./icon";
 import { newReferralCode, referralCode, referralStats, REFERRAL_CODE, rewardReferral } from "./referrals";
-import { firstConnectedAt, funnelStats, recordConnect, recordInstructions, setupProgress, SOURCE_COOKIE, visitSource } from "./funnel";
+import { activeUsers, firstConnectedAt, funnelStats, recordConnect, recordInstructions, setupProgress, SOURCE_COOKIE, visitSource } from "./funnel";
 import { billingEnabled, cancelSubscription, createCheckout, createPortal, syncSubscription, verifyWebhook } from "./stripe";
 import { CURIOUS_PROMPT } from "./importer";
 import { appGuide, articleIndexPage, articlePage, setFooter, setupDone, setupSignature, SITE_URL, whatAiKnowsPage } from "./views";
@@ -512,7 +512,8 @@ app.get("/stats", async (c) => {
   const admins = (c.env.ADMIN_EMAILS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (!userId || !admins.includes(await userEmail(c.env.DB, userId))) return c.html(notFoundPage(!!userId), 404);
   c.header("Cache-Control", "no-store");
-  return c.html(statsPage(await funnelStats(c.env.DB)));
+  const [rows, active] = await Promise.all([funnelStats(c.env.DB), activeUsers(c.env.DB)]);
+  return c.html(statsPage(rows, active));
 });
 
 const requireUser = async (c: Ctx, next: () => Promise<void>) => {

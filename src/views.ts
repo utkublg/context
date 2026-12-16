@@ -6,7 +6,7 @@ import { PRO_PRICE_LABEL } from "./stripe";
 import { MAX_REFERRAL_REWARDS, type ReferralStats } from "./referrals";
 import { crab, crabMark, type Mood } from "./crab";
 import { articlePath, type Article } from "./content";
-import type { SetupProgress, SourceStats } from "./funnel";
+import type { ActiveUsers, SetupProgress, SourceStats } from "./funnel";
 import type { ApiKey } from "./apikeys";
 import type { BackupInfo } from "./backup";
 import type { SuggestionView } from "./cleanup";
@@ -1840,7 +1840,7 @@ export function accountDeletedPage(): Html {
 
 // --- Stats (ADMIN_EMAILS only) ----------------------------------------------------
 
-export function statsPage(rows: SourceStats[]): Html {
+export function statsPage(rows: SourceStats[], active: ActiveUsers): Html {
   const sum = (k: Exclude<keyof SourceStats, "source">) => rows.reduce((n, r) => n + (r[k] ?? 0), 0);
   const t = {
     signups: sum("signups"), last7: sum("last7"), last30: sum("last30"), connected: sum("connected"), saved: sum("saved"),
@@ -1876,12 +1876,25 @@ export function statsPage(rows: SourceStats[]): Html {
         ${steps.map(([label, n], i) => html`<tr><td>${label}</td><td class="n">${n}</td><td class="n">${pct(n, t.signups)}</td><td class="n">${i ? pct(n, steps[i - 1][1]) : ""}</td></tr>`)}
       </table></div>
 
-      <h2>This week</h2>
+      <h2>Active users</h2>
+      <div class="stats">
+        <div><b>${active.dau}</b><span>today (DAU)</span></div>
+        <div><b>${active.wau}</b><span>last 7 days (WAU)</span></div>
+        <div><b>${active.mau}</b><span>last 30 days (MAU)</span></div>
+        <div><b>${pct(active.dau, active.mau)}</b><span>DAU / MAU</span></div>
+      </div>
       <div class="table-scroll"><table class="stats-table">
-        <tr><th>Active users</th><th class="n">Users</th><th class="n">Of signups</th></tr>
+        <tr><th>This week</th><th class="n">Users</th><th class="n">Of signups</th></tr>
         <tr><td>Used any AI app</td><td class="n">${t.active}</td><td class="n">${pct(t.active, t.signups)}</td></tr>
         <tr><td>Used 2+ AI apps</td><td class="n">${t.active2}</td><td class="n">${pct(t.active2, t.signups)}</td></tr>
       </table></div>
+      <details>
+        <summary>Last 30 days</summary>
+        <div class="table-scroll"><table class="stats-table">
+          <tr><th>Day (UTC)</th><th class="n">DAU</th><th class="n">WAU</th><th class="n">MAU</th></tr>
+          ${[...active.days].reverse().map((d) => html`<tr><td>${d.day}</td><td class="n">${d.dau}</td><td class="n">${d.wau}</td><td class="n">${d.mau}</td></tr>`)}
+        </table></div>
+      </details>
 
       <h2>Pro</h2>
       <div class="table-scroll"><table class="stats-table">
@@ -1902,7 +1915,7 @@ export function statsPage(rows: SourceStats[]): Html {
         <li><b>Source</b> is the first <code>utm_source</code>, <code>ref</code> or <code>via</code> link tag, or else the referring site, seen before sign-up. "invite" means an invite link, "direct" means neither, "unknown" means the account predates tracking.</li>
         <li><b>Connected</b> means approving an AI app on the consent page, or that app using Context. Apps are counted by name (ChatGPT, Claude, Gemini, Grok, ...), so reconnecting the same app doesn't count twice.</li>
         <li><b>An AI saved a memory</b> means an AI app called remember. Imports and edits on this site don't count.</li>
-        <li><b>Active</b> means an AI app read or wrote this person's memories (any tool call) in the last 7 days, recorded at most once an hour per app.</li>
+        <li><b>Active</b> means an AI app read or wrote this person's memories (any tool call), recorded at most once an hour per app. Visits to this site don't count. DAU, WAU and MAU count UTC days; days before 16 December 2026 are estimated from each app's last use and memories saved or edited by an AI, so they undercount.</li>
         <li>For accounts from before tracking, connections and AI saves are estimated from memories saved by an app (leaving out batches too big to be anything but imports), and their activity counts only those saves and edits.</li>
       </ul>`,
     { signedIn: true }

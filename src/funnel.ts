@@ -47,16 +47,47 @@ export async function recordConnect(db: D1Database, userId: string, app: string)
     .run();
 }
 
-/** Called on every MCP tool call. Writes at most once an hour per app, to stay well inside D1's free writes. */
+/** Called on every MCP tool call. Writes at most once an hour per app, to stay well inside D1's free
+ *  writes. Marks the day as active in user_days when it does, so that costs nothing extra per call. */
 export async function recordUse(db: D1Database, userId: string, app: string): Promise<void> {
-  await db
+  const { meta } = await db
     .prepare(
       `INSERT INTO user_apps (user_id, app, connected_at, used_at) VALUES (?, ?, ${NOW_SQL}, ${NOW_SQL})
        ON CONFLICT (user_id, app) DO UPDATE SET used_at = excluded.used_at
-       WHERE used_at IS NULL OR used_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')`
+       WHERE used_at IS NULL OR used_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour') OR used_at < date('now')`
     )
     .bind(userId, app)
     .run();
+  if (meta.changes > 0) {
+    await db.prepare(`INSERT OR IGNORE INTO user_days (day, user_id) VALUES (date('now'), ?)`).bind(userId).run();
+  }
+}
+
+export interface ActiveUsers {
+  dau: number;
+  wau: number;
+  mau: number;
+  /** Last 30 UTC days, oldest first: users active that day, and in the 7 and 30 days ending on it. */
+  days: { day: string; dau: number; wau: number; mau: number }[];
+}
+
+/** Daily, weekly and monthly active users from user_days. Reads about 60 days of rows. */
+export async function activeUsers(db: D1Database): Promise<ActiveUsers> {
+  const { results } = await db
+    .prepare(
+      `WITH RECURSIVE d(day) AS (
+         SELECT date('now', '-29 days') UNION ALL SELECT date(day, '+1 day') FROM d WHERE day < date('now')
+       ),
+       recent AS (SELECT day, user_id FROM user_days WHERE day > date('now', '-59 days'))
+       SELECT d.day,
+              (SELECT COUNT(*) FROM recent r WHERE r.day = d.day) AS dau,
+              (SELECT COUNT(DISTINCT user_id) FROM recent r WHERE r.day > date(d.day, '-7 days') AND r.day <= d.day) AS wau,
+              (SELECT COUNT(DISTINCT user_id) FROM recent r WHERE r.day > date(d.day, '-30 days') AND r.day <= d.day) AS mau
+       FROM d ORDER BY d.day`
+    )
+    .all<{ day: string; dau: number; wau: number; mau: number }>();
+  const today = results[results.length - 1] ?? { dau: 0, wau: 0, mau: 0 };
+  return { dau: today.dau, wau: today.wau, mau: today.mau, days: results };
 }
 
 /** Called after an AI app saves memories with remember. Only the first time is kept. */
@@ -126,7 +157,7 @@ export interface SourceStats {
   grantedPro: number;
 }
 
-/** One row per signup source. Two full scans (users, user_apps), fine at this size on the free plan. */
+/** One row per signup source. Two full scans (users, user_apps): cheap, as both are one row per user or per app. */
 export async function funnelStats(db: D1Database): Promise<SourceStats[]> {
   const { results } = await db
     .prepare(

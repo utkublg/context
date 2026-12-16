@@ -1,7 +1,8 @@
 // A stateless signed cookie: "<userId>.<sessionVersion>.<expiresAtSeconds>.<hmac>". No session
 // table needed — the caller compares sessionVersion against the DB to support revocation.
 
-const COOKIE = "__Host-context-session";
+export const SESSION_COOKIE = "__Host-context-session";
+const COOKIE = SESSION_COOKIE;
 const MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 
 async function hmac(secret: string, data: string): Promise<string> {

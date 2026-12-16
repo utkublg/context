@@ -11,7 +11,7 @@ const article: Article = {
 <p><strong>The short version:</strong> when a chat or coding session fills its context window, the app either stops you or <strong>compacts</strong>: it replaces older messages with a summary. Compaction keeps you going, but it loses detail, and it's often the details you need (an exact error, why you rejected an approach). The safest way through is to save a <strong>checkpoint</strong> of where the work stands, start a fresh chat, and resume from it.</p>
 
 <h2>What a context window is</h2>
-<p>A model can only read a certain amount of text at once: your messages, its replies, files and tool results. That limit is the context window, measured in tokens (a token is roughly three quarters of an English word). Bigger windows help, but every window fills eventually, and long, tool-heavy coding sessions fill them fastest.</p>
+<p>A model can only read a certain amount of text at once: your messages, its replies, files and tool results. That limit is the context window, measured in tokens (a token is roughly three quarters of an English word). To see how big each model's window is, and whether your text fits, try the free <a href="/tools/context-window">context window checker</a>. Bigger windows help, but every window fills eventually, and long, tool-heavy coding sessions fill them fastest.</p>
 
 <h2>What apps do when it's full</h2>
 <ul>
@@ -34,7 +34,7 @@ const article: Article = {
 <p>If you want to stay in the same session, tell the tool what to keep. In Claude Code: <code>/compact keep the exact error, the decisions and the next steps</code>. It's quick, but the summary still lives only in that session.</p>
 
 <h2>Option 2: Start fresh with a handoff note</h2>
-<p>Ask the assistant: "Write a handoff note for a fresh chat: the goal, what's done, decisions and why, open questions, next steps, and any exact text I'll need." Copy it into a new chat. This works anywhere, but you have to keep the note somewhere and paste it each time.</p>
+<p>Ask the assistant to write a handoff note for a fresh chat: the goal, what's done, decisions and why, open questions, next steps, and any exact text you'll need. Our free <a href="/tools/continue-in-new-chat">continue in a new chat</a> page has a ready-made prompt. Copy the note into a new chat. This works anywhere, but you have to keep the note somewhere and paste it each time.</p>
 
 <h2>Option 3: Checkpoint and resume, in any app</h2>
 <p><a href="https://keepyourcontext.com">Context</a> turns Option 2 into one word. Say <strong>"checkpoint"</strong>, and the assistant saves the handoff note (goal, decisions, exact text, next steps) to your Context. Open a fresh chat, in the same app or a different one, and say <strong>"continue the …"</strong>. It loads the checkpoint and carries on.</p>

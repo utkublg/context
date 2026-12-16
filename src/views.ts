@@ -355,7 +355,7 @@ export function landingPage(site: Site, error?: string, invited = false): Html {
       <div class="section-head"><h2>Questions</h2></div>
       <div class="faq">
         <details><summary>Which AI apps work with Context?</summary>
-          <p>ChatGPT, Claude, Gemini and Grok. Some of them only allow it on their paid plans.</p></details>
+          <p>ChatGPT, Claude, Gemini and Grok, and coding tools like Claude Code, Cursor and Codex. Some of them only allow it on their paid plans.</p></details>
         <details><summary>How do I set it up?</summary>
           <p>Sign in with Google, then add Context to each AI app. It takes a few minutes, and we show you each step.</p></details>
         <details><summary>Who can see my memories?</summary>
@@ -963,7 +963,7 @@ export function importResultPage(saved: number, skipped: string[], limitNote?: s
 
 // --- Connect --------------------------------------------------------------------
 
-export type AppId = "claude" | "chatgpt" | "gemini" | "grok";
+export type AppId = "claude" | "chatgpt" | "gemini" | "grok" | "claude-code" | "cursor" | "codex";
 
 interface AppGuide {
   id: AppId;
@@ -973,8 +973,14 @@ interface AppGuide {
   note?: string;
   /** Where the app keeps custom instructions, for Context's note. */
   settings: string;
-  /** Context's page in the app's own plugin directory. When set, the user installs from there and needs no Context link. */
-  listing?: string;
+  /** A link that installs Context in the app: its plugin directory page, or an install link built from
+   *  the MCP address. Shown as a button; the user then needs no Context link. */
+  install?: { label: string; url: (mcpUrl: string) => string };
+  /** A terminal command that adds Context, built from the MCP address. Shown with a copy button. */
+  command?: (mcpUrl: string) => string;
+  /** What sourceLabel() records for this app in user_apps, when it isn't `name`: Claude Code
+   *  connects as "Claude". Matched case-insensitively as part of the recorded name. */
+  label?: string;
   /** A short screen recording in public/videos/, shown next to the steps once it exists. */
   video?: string;
 }
@@ -1002,7 +1008,7 @@ export const APP_GUIDES: AppGuide[] = [
       "When ChatGPT sends you to Context, sign in if asked and click Allow."
     ],
     settings: "Settings → Personalization → Custom instructions → ChatGPT → Edit",
-    listing: "https://chatgpt.com/plugins/plugin_asdk_app_6af55f7e7fa88191a0dd9331a8cd7b72"
+    install: { label: "Open Context in ChatGPT", url: () => CHATGPT_LISTING }
   },
   {
     id: "gemini",
@@ -1025,16 +1031,69 @@ export const APP_GUIDES: AppGuide[] = [
     ],
     note: "Needs a paid Grok plan.",
     settings: "Settings → Customize → Custom instructions"
+  },
+  // Coding tools sign in like the chat apps (OAuth), so they work on Free. Checked on 16 Dec 2026:
+  // the Claude Code and Codex commands against their --help, Cursor's install link and Connect
+  // button in Cursor 3.34's own code.
+  {
+    id: "claude-code",
+    name: "Claude Code",
+    command: (url) => `claude mcp add --transport http context ${url}`,
+    steps: [
+      "Run the command above in a terminal.",
+      "Start Claude Code, type /mcp, pick context and sign in.",
+      "When your browser opens Context, click Allow."
+    ],
+    note: "Claude Code shows up as Claude on your Context pages.",
+    settings: "your CLAUDE.md file (~/.claude/CLAUDE.md for every project)",
+    label: "Claude"
+  },
+  {
+    id: "cursor",
+    name: "Cursor",
+    install: { label: "Add to Cursor", url: (url) => `cursor://anysphere.cursor-deeplink/mcp/install?name=context&config=${encodeURIComponent(btoa(JSON.stringify({ url })))}` },
+    steps: [
+      "Click Add to Cursor above. Cursor opens and asks to install Context: click Install.",
+      "Next to Context in Cursor's MCP settings, click Connect.",
+      "When your browser opens Context, click Allow."
+    ],
+    settings: "Cursor Settings → Rules, Skills, Subagents"
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    command: (url) => `codex mcp add context --url ${url}`,
+    steps: [
+      "Run the command above in a terminal.",
+      "If your browser doesn't open by itself, run codex mcp login context.",
+      "When your browser opens Context, click Allow."
+    ],
+    settings: "your AGENTS.md file (~/.codex/AGENTS.md for every project)"
   }
 ];
+
+const CHATGPT_LISTING = "https://chatgpt.com/plugins/plugin_asdk_app_6af55f7e7fa88191a0dd9331a8cd7b72";
+
+/** The name an app's connection is recorded under in user_apps. */
+const recordedAs = (g: AppGuide) => (g.label ?? g.name).toLowerCase();
+/** Whether a recorded app name (from user_apps) is this guide's app. */
+export const isGuideFor = (g: AppGuide, app: string) => app.toLowerCase().includes(recordedAs(g));
 
 export const appGuide = (id: string | undefined) => APP_GUIDES.find((a) => a.id === id);
 
 const mcpLink = (mcpUrl: string, id = "mcp-address") =>
   html`<div class="copy-row"><code id="${id}">${mcpUrl}</code><button class="btn btn-ghost btn-small" type="button" data-copy="${id}">Copy link</button></div>`;
 
-function guideSteps(app: AppGuide): Html {
-  return html`${app.listing ? html`<p><a class="btn btn-primary" href="${app.listing}" target="_blank" rel="noopener">Open Context in ${app.name}</a></p>` : ""}<ol class="app-steps">${app.steps.map((step) => html`<li>${step}</li>`)}</ol>
+/** Apps added with a button or a command don't need the user to copy their Context link. */
+const needsLink = (app: AppGuide) => !app.install && !app.command;
+
+function guideSteps(app: AppGuide, mcpUrl: string): Html {
+  const id = `command-${app.id}`;
+  return html`${app.install
+      ? html`<p><a class="btn btn-primary" href="${app.install.url(mcpUrl)}"${app.install.url(mcpUrl).startsWith("https:") ? html` target="_blank" rel="noopener"` : ""}>${app.install.label}</a></p>`
+      : ""}${app.command
+      ? html`<div class="copy-row"><code id="${id}">${app.command(mcpUrl)}</code><button class="btn btn-ghost btn-small" type="button" data-copy="${id}">Copy</button></div>`
+      : ""}<ol class="app-steps">${app.steps.map((step) => html`<li>${step}</li>`)}</ol>
     ${app.note ? html`<p class="muted" style="font-size:.92rem">${app.note}</p>` : ""}
     ${app.video ? html`<video src="${app.video}" controls muted playsinline preload="metadata" aria-label="How to add Context to ${app.name}"></video>` : ""}`;
 }
@@ -1042,16 +1101,16 @@ function guideSteps(app: AppGuide): Html {
 /** One app's steps, with the link to copy first. */
 function oneAppGuide(app: AppGuide, mcpUrl: string): Html {
   return html`<div class="app-guide">
-    ${app.listing ? "" : html`<p>Copy your Context link:</p>
-    ${mcpLink(mcpUrl)}`}
-    ${guideSteps(app)}
+    ${needsLink(app) ? html`<p>Copy your Context link:</p>
+    ${mcpLink(mcpUrl)}` : ""}
+    ${guideSteps(app, mcpUrl)}
   </div>`;
 }
 
 /** App buttons. Each links to `base?app=<id>`, which shows that app's steps. */
 function appPicker(base: string, chosen?: AppId, skip: string[] = []): Html {
   return html`<div class="picker" role="list">
-    ${APP_GUIDES.filter((a) => !skip.includes(a.name)).map(
+    ${APP_GUIDES.filter((a) => !skip.some((app) => isGuideFor(a, app))).map(
       (a) => html`<a role="listitem" href="${base}?app=${a.id}#setup" aria-current="${a.id === chosen ? "true" : "false"}">${a.name}</a>`
     )}
   </div>`;
@@ -1065,11 +1124,12 @@ function settingsNote(where: string, id: string): Html {
 
 // The public docs: every app, one after another.
 function connectSteps(mcpUrl: string): Html {
-  return html`<p>Follow the steps for your app. Claude, Gemini and Grok need your Context link:</p>
+  return html`<p>Follow the steps for your app. ${APP_GUIDES.filter(needsLink).map((a) => a.name).join(", ").replace(/, ([^,]*)$/, " and $1")} need your Context link:</p>
       ${mcpLink(mcpUrl)}
-      ${APP_GUIDES.map((a) => html`<h3>${a.name}</h3>${guideSteps(a)}`)}
+      ${APP_GUIDES.map((a) => html`<h3 id="${a.id}">${a.name}</h3>${guideSteps(a, mcpUrl)}`)}
+      <p>Coding tools sign in the same way as the chat apps, so they work on the Free plan. In Claude Code, Context's hooks can also save where your work stands by itself: see <a href="/guides/persistent-context-ai-coding-sessions">keep context across AI coding sessions</a>.</p>
       <h3>Then add Context's note to its settings</h3>
-      <p>Paste this into each app's custom instructions, so it checks Context in every chat without being asked. In Claude: ${APP_GUIDES[0].settings}. In ChatGPT: ${APP_GUIDES[1].settings}. In Gemini: ${APP_GUIDES[2].settings}. In Grok: ${APP_GUIDES[3].settings}.</p>
+      <p>Paste this into each app's custom instructions, so it checks Context in every chat without being asked. ${APP_GUIDES.map((a) => `In ${a.name}: ${a.settings}.`).join(" ")}</p>
       <pre>${ASSISTANT_INSTRUCTIONS}</pre>`;
 }
 
@@ -1130,7 +1190,7 @@ const doneCheck = (waiting: string) =>
 function setUpApp(s: SetupState, nth: 0 | 1): Html {
   const app = s.apps[nth];
   if (app && !app.instructed) {
-    const guide = APP_GUIDES.find((g) => g.name === app.app);
+    const guide = APP_GUIDES.find((g) => isGuideFor(g, app.app));
     return html`<p><b>${app.app} is connected.</b> Now paste this note into its settings, so it checks Context in every chat without being asked.</p>
       ${settingsNote(guide ? `In ${app.app}: ${guide.settings}` : "In its custom instructions", `note-${nth}`)}
       <form method="post" action="/setup/instructions" class="done-check">
@@ -1140,7 +1200,7 @@ function setUpApp(s: SetupState, nth: 0 | 1): Html {
   }
   const connected = s.apps.map((a) => a.app);
   const chosen = appGuide(s.chosen);
-  const show = chosen && !connected.includes(chosen.name);
+  const show = chosen && !connected.some((app) => isGuideFor(chosen, app));
   return html`${nth === 1 ? html`<p>Any other AI app you use. This is where it pays off.</p>` : ""}
     ${appPicker("/", s.chosen, connected)}
     ${show
@@ -1651,7 +1711,7 @@ function apiKeySection(a: AccountInfo): Html {
       </div>`
     : "";
   return html`<h2 id="api-keys">API keys</h2>
-    <p>Use Context from scripts, or from AI tools that take a key instead of signing in (Claude Code, Cursor and others). A key can read and change all your memories, so keep it secret. <a href="/docs#api">How to use a key</a></p>
+    <p>Use Context from scripts, or from AI tools that can't sign in themselves. Claude Code, Cursor and Codex don't need one: they sign in like the chat apps (see <a href="/connect">Connect</a>). A key can read and change all your memories, so keep it secret. <a href="/docs#api">How to use a key</a></p>
     ${created}
     ${a.keys.length
       ? html`<div class="stack" style="margin-top:12px">${a.keys.map(

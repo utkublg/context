@@ -3,10 +3,11 @@ import type { Article } from "../types";
 const article: Article = {
   slug: "what-does-chatgpt-know-about-me",
   kind: "guide",
-  title: "What Does ChatGPT Know About Me? How to See It",
+  title: "What Does ChatGPT Know About Me? See It, Fix It, Delete It",
   description:
-    "See what ChatGPT remembers about you: where to find saved memories in settings, a prompt that reveals the rest, and how to fix or delete what's wrong.",
+    "Find what ChatGPT remembers about you in 2 minutes: saved memories, the memory summary, a prompt for the rest, what it changed, and how to delete it.",
   published: "2026-11-11",
+  updated: "2026-12-16",
   body: `
 <p><strong>The quick way to find out:</strong> open ChatGPT and go to <strong>Settings → Personalization → Memory</strong>. That shows the facts ChatGPT has saved about you. But that list isn't everything. ChatGPT can also learn from your past chats, and that part has no list. To see it, ask ChatGPT directly, or use our free, no-sign-up page: <a href="https://keepyourcontext.com/what-ai-knows">What does your AI think about you?</a></p>
 
@@ -59,6 +60,11 @@ const article: Article = {
 </ol>
 <p>It's free and you don't need an account. It's also fun to try in two different apps and compare. They rarely agree.</p>
 
+<h2>How to see what ChatGPT changed</h2>
+<p>ChatGPT saves and updates memories in the middle of a chat. When it does, it shows a <strong>Memory updated</strong> note in that chat, and you can open it to see or manage what was saved. That's the moment to catch a wrong guess.</p>
+<p>Afterwards it's harder. The memory list shows what's saved now, not a history of how each memory changed or which chat it came from. And the part ChatGPT learns from your chat history has no list at all, so you can't see when it changed its mind about you. To check, ask it again with the prompt from Method 2 and compare with what you got last time.</p>
+<p>If you want a record, <a href="https://keepyourcontext.com">Context</a> shows each memory with the app that saved it and when, and Pro keeps every earlier version so you can see what changed and undo it. See <a href="/guides/chatgpt-memory-plugin">a memory plugin for ChatGPT</a>.</p>
+
 <h2>How to fix or delete what ChatGPT knows</h2>
 <h3>Delete one memory</h3>
 <p>In <strong>Settings → Personalization → Memory → Manage</strong>, delete the line you don't want. You can also just tell ChatGPT in a chat: "Forget that I live in Leeds."</p>
@@ -82,7 +88,7 @@ const article: Article = {
   <li>Which AI saved it, and when</li>
   <li>Buttons to confirm, edit or forget it</li>
 </ul>
-<p>You can search it, download it as Markdown or JSON, and delete one memory or everything. It's never sold and never used to train AI. To connect it, see <a href="/guides/add-custom-mcp-connector-chatgpt-claude-gemini-grok">How to add a custom connector in ChatGPT, Claude, Gemini and Grok</a>.</p>
+<p>You can search it, download it as Markdown or JSON, and delete one memory or everything. It's never sold and never used to train AI. In ChatGPT it's a plugin you add in a minute: see <a href="/guides/chatgpt-memory-plugin">a memory plugin for ChatGPT</a>. For the other apps, see the <a href="/connect">Connect page</a>.</p>
 
 <h2>Common questions</h2>
 <h3>Can ChatGPT see my other apps or my files?</h3>

@@ -6,6 +6,10 @@ import addCustomMcpConnector from "./articles/add-custom-mcp-connector-chatgpt-c
 import contextVsOpenmemoryVsSupermemory from "./articles/context-vs-openmemory-vs-supermemory";
 import measuringClaudeMemoryToolUse from "./articles/measuring-claude-memory-tool-use";
 import multiUserMcpServerFreeCloudflare from "./articles/multi-user-mcp-server-free-cloudflare";
+import chatgptMemoryPlugin from "./articles/chatgpt-memory-plugin";
+import contextVsMemoryplugin from "./articles/context-vs-memoryplugin";
+import persistentContextAiCodingSessions from "./articles/persistent-context-ai-coding-sessions";
+import contextWindowFull from "./articles/context-window-full";
 
 // Article modules (src/content/articles/*.ts, each with a default export of an Article).
 // Add a new one by importing it above and listing it here.
@@ -15,7 +19,11 @@ const MODULES: Article[] = [
   addCustomMcpConnector,
   contextVsOpenmemoryVsSupermemory,
   measuringClaudeMemoryToolUse,
-  multiUserMcpServerFreeCloudflare
+  multiUserMcpServerFreeCloudflare,
+  chatgptMemoryPlugin,
+  contextVsMemoryplugin,
+  persistentContextAiCodingSessions,
+  contextWindowFull
 ];
 
 /** Every guide and blog post, newest first. */

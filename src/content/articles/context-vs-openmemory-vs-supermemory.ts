@@ -7,6 +7,7 @@ const article: Article = {
   description:
     "A fair comparison of AI memory tools: Context, OpenMemory/Mem0, Supermemory, MemoryPlugin and built-in memory. Who each suits, prices, apps, self-hosting.",
   published: "2026-11-11",
+  updated: "2026-12-16",
   body: `
 <p><strong>The short answer:</strong> it depends on who you are. If you're a <strong>developer</strong> who wants memory for coding tools or your own AI app, or wants to self-host, <strong>Supermemory</strong> or <strong>Mem0</strong> (the company behind OpenMemory) are built for you. If you're an <strong>everyday user</strong> who wants ChatGPT, Claude, Gemini and Grok to share one memory without touching code, a consumer tool like <strong>Context</strong> or <strong>MemoryPlugin</strong> fits better. Note that Mem0 has <strong>sunset OpenMemory</strong>, so check that before following an older tutorial.</p>
 
@@ -27,10 +28,10 @@ const article: Article = {
 </table>
 
 <h2>Context</h2>
-<p><a href="https://keepyourcontext.com">Context</a> is one shared memory for your AI chat apps. You add it to ChatGPT, Claude, Gemini and Grok once, as a custom connector. After that, the apps save lasting facts about you while you chat and check them before they answer.</p>
+<p><a href="https://keepyourcontext.com">Context</a> is one shared memory for your AI chat apps. You add it to ChatGPT (from its plugin directory), Claude, Gemini, Grok and coding tools like Claude Code, Cursor and Codex once. After that, the apps save lasting facts about you while you chat and check them before they answer.</p>
 <p><strong>What it does well:</strong></p>
 <ul>
-  <li><strong>No code.</strong> Sign in with Google, paste one address into each app, click Allow. Our <a href="/guides/add-custom-mcp-connector-chatgpt-claude-gemini-grok">connector guide</a> covers each app.</li>
+  <li><strong>No code.</strong> Sign in with Google, add Context to each app, click Allow. In ChatGPT it's a <a href="/guides/chatgpt-memory-plugin">plugin in the directory</a>; the <a href="/connect">Connect page</a> covers the rest.</li>
   <li><strong>Easy import.</strong> Copy one message into ChatGPT or Claude, paste its answer back, and your existing memory comes in.</li>
   <li><strong>You can see everything.</strong> Each memory shows which AI saved it and whether you said it or an AI guessed it. Confirm, edit or forget with one click.</li>
   <li><strong>Keeps itself tidy.</strong> When a fact changes, the AI updates the old memory, and it can merge duplicates.</li>
@@ -38,10 +39,9 @@ const article: Article = {
 </ul>
 <p><strong>Where it falls short:</strong></p>
 <ul>
-  <li>It's a hosted service. You can't run it on your own server.</li>
   <li>It's built for the chat apps, not as a developer API for building your own AI product.</li>
-  <li>It only works in apps that support custom MCP connectors, and some of those limit it to paid plans (ChatGPT Free can't add one, for example).</li>
-  <li>Search is simple keyword search, built for personal-sized memories rather than huge document collections.</li>
+  <li>It only works in apps that support MCP, and some limit custom connectors to paid plans (Grok, for example). There's no browser extension for other AI sites.</li>
+  <li>Search on Free is keyword search; search by meaning is on Pro. Either way it's built for personal-sized memories rather than huge document collections.</li>
 </ul>
 <p><strong>Price:</strong> Free is unlimited for personal use (fair use up to 10,000 memories). Pro is $5 a month or $48 a year and adds full history, so you can undo any change or bring back something you deleted.</p>
 

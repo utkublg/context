@@ -7,6 +7,7 @@ import { MAX_REFERRAL_REWARDS, type ReferralStats } from "./referrals";
 import { crab, crabMark, type Mood } from "./crab";
 import { articlePath, type Article } from "./content";
 import type { ActiveUsers, SetupProgress, SourceStats } from "./funnel";
+import type { PageStats } from "./pages";
 import type { ApiKey } from "./apikeys";
 import type { BackupInfo } from "./backup";
 import type { SuggestionView } from "./cleanup";
@@ -34,7 +35,7 @@ export interface Site {
   source?: string;
 }
 
-const Crab = (mood: Mood, label = "") => raw(crab(mood, label));
+export const Crab = (mood: Mood, label = "") => raw(crab(mood, label));
 const MAX = MAX_ACTIVE.toLocaleString("en");
 
 interface PageOpts {
@@ -82,6 +83,7 @@ function shell(title: string, body: Html, opts: PageOpts = {}): Html {
         <form class="inline" method="post" action="/logout"><button>Sign out</button></form>`
     : html`<a class="hide-sm" href="${opts.landing ? "#how" : "/#how"}">How it works</a>
         <a class="hide-sm" href="${opts.landing ? "#pricing" : "/#pricing"}">Pricing</a>
+        <a class="hide-sm" href="/tools" ${opts.current === "/tools" ? raw('aria-current="page"') : ""}>Free tools</a>
         <a class="hide-sm" href="/guides" ${opts.current === "/guides" ? raw('aria-current="page"') : ""}>Guides</a>
         <a href="/login">Sign in</a>
         <a class="btn btn-primary btn-small" href="/login">Get started</a>`;
@@ -125,7 +127,7 @@ ${opts.meta.jsonLd ? jsonLd(opts.meta.jsonLd) : ""}`
 ${body}
 <footer class="site"><div class="wrap">
   <span>© ${new Date().getFullYear()} Context${footerCompany ? html` · by ${footerCompany}` : ""}</span>
-  <nav aria-label="Footer"><a href="/what-ai-knows">What AI knows</a><a href="/guides">Guides</a><a href="/blog">Blog</a><a href="/docs">Help</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a>${footerSource ? html`<a href="${footerSource}">Source code</a>` : ""}</nav>
+  <nav aria-label="Footer"><a href="/tools">Free tools</a><a href="/what-ai-knows">What AI knows</a><a href="/guides">Guides</a><a href="/blog">Blog</a><a href="/docs">Help</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a>${footerSource ? html`<a href="${footerSource}">Source code</a>` : ""}</nav>
 </div></footer>
 <script>
   // Phone menu: the button shows and hides the links (CSS only hides them when this script runs).
@@ -1516,6 +1518,7 @@ export function privacyPage(site: Site): Html {
         <li><strong>Google Drive backups (Pro):</strong> if you connect Google Drive, the email address of that Google account and an encrypted token that lets us add files to a folder we create. We can only see the files Context makes, never the rest of your Drive.</li>
         <li><strong>Connected assistants:</strong> which AI apps you've approved, when each last used your Context, and the access tokens they use.</li>
         <li><strong>How you found us:</strong> a short label such as "reddit.com", "invite" or "direct", taken from the link or site that brought you here. A cookie holds it for up to 30 days until you sign up. We keep only the label, never the full address.</li>
+        <li><strong>Which page you signed up from:</strong> the first page of this site you opened and the page where you clicked sign-in (for example "/guides" or "/tools/context-window"), or a note that you came from an AI app. A cookie holds the first page for up to 30 days until you sign up. Separately, we count how many times each public page is opened by visitors who aren't signed in: a number per page per day, with nothing about who opened it.</li>
         <li><strong>Technical logs:</strong> our hosting provider keeps short-lived request logs (such as time, address and errors) to run and secure the service.</li>
       </ul>
       <h2>How we use it</h2>
@@ -1901,7 +1904,7 @@ export function accountDeletedPage(): Html {
 
 // --- Stats (ADMIN_EMAILS only) ----------------------------------------------------
 
-export function statsPage(rows: SourceStats[], active: ActiveUsers): Html {
+export function statsPage(rows: SourceStats[], active: ActiveUsers, pages: { days: number | null; rows: PageStats[] }): Html {
   const sum = (k: Exclude<keyof SourceStats, "source">) => rows.reduce((n, r) => n + (r[k] ?? 0), 0);
   const t = {
     signups: sum("signups"), last7: sum("last7"), last30: sum("last30"), connected: sum("connected"), saved: sum("saved"),
@@ -1971,8 +1974,18 @@ export function statsPage(rows: SourceStats[], active: ActiveUsers): Html {
         ${rows.map((r) => html`<tr><td>${r.source}</td><td class="n">${r.signups}</td><td class="n">${r.last30}</td><td class="n">${r.connected}</td><td class="n">${r.twoApps}</td><td class="n">${pct(r.twoApps, r.signups)}</td></tr>`)}
       </table></div>
 
+      <h2 id="pages">Pages</h2>
+      <p class="muted" style="font-size:.92rem">${[7, 30, 90, null].map((d, i) => html`${i ? " · " : ""}${d === pages.days ? html`<b>${d ? `${d} days` : "All time"}</b>` : html`<a href="/stats?days=${d ?? "all"}#pages">${d ? `${d} days` : "All time"}</a>`}`)}</p>
+      <div class="table-scroll"><table class="stats-table">
+        <tr><th>Page</th><th class="n">Views</th><th class="n">Sign-ups (first page)</th><th class="n">Sign-ups (last page)</th><th class="n">First page per 100 views</th></tr>
+        ${pages.rows.map(
+          (r) => html`<tr><td>${r.path.startsWith("/") ? html`<a href="${r.path}">${r.path}</a>` : r.path}</td><td class="n">${r.views}</td><td class="n">${r.firstPage}</td><td class="n">${r.lastPage}</td><td class="n">${r.views ? (Math.round((r.firstPage / r.views) * 1000) / 10).toString() : "–"}</td></tr>`
+        )}
+      </table></div>
+
       <h2>How these are counted</h2>
       <ul class="muted" style="font-size:.9rem">
+        <li><b>Pages</b> counts since 16 December 2026, only pages that work without signing in. A view is a signed-out person opening the page; bots, link previews and prefetches aren't counted. <b>First page</b> is the first of these pages someone saw (within 30 days) before signing up; <b>last page</b> is the one they clicked sign-in on. Sign-ups that started from an AI app's connect flow, like ChatGPT's plugin, or went straight to sign-in, are listed under those labels instead.</li>
         <li><b>Source</b> is the first <code>utm_source</code>, <code>ref</code> or <code>via</code> link tag, or else the referring site, seen before sign-up. "invite" means an invite link, "direct" means neither, "unknown" means the account predates tracking.</li>
         <li><b>Connected</b> means approving an AI app on the consent page, or that app using Context. Apps are counted by name (ChatGPT, Claude, Gemini, Grok, ...), so reconnecting the same app doesn't count twice.</li>
         <li><b>An AI saved a memory</b> means an AI app called remember. Imports and edits on this site don't count.</li>

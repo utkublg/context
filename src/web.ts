@@ -37,7 +37,7 @@ import {
   type Category,
   type Memory
 } from "./memories";
-import { clearSessionCookie, createSessionCookie, readSession } from "./session";
+import { clearSessionCookie, createSessionCookie, readSession, SESSION_COOKIE } from "./session";
 import reviewLogin from "./review-login"; // TEMPORARY: reviewer sign-in, see the file
 import {
   accountDeletedPage,
@@ -65,6 +65,8 @@ import {
 } from "./views";
 import { ICON_SVG } from "./icon";
 import { newReferralCode, referralCode, referralStats, REFERRAL_CODE, rewardReferral } from "./referrals";
+import { contextWindowPage, continueInNewChatPage, exportViewerPage, toolsIndexPage } from "./tool-pages";
+import { isPersonViewing, isTrackedPage, LANDING_COOKIE, pageStats, recordView, signupPage, STATIC_PUBLIC_PAGES, validPage } from "./pages";
 import { activeUsers, firstConnectedAt, funnelStats, recordConnect, recordInstructions, setupProgress, SOURCE_COOKIE, visitSource } from "./funnel";
 import { billingEnabled, cancelSubscription, createCheckout, createPortal, syncSubscription, verifyWebhook } from "./stripe";
 import { CURIOUS_PROMPT } from "./importer";
@@ -142,6 +144,19 @@ app.use("*", async (c, next) => {
   c.res.headers.append("Set-Cookie", `${SOURCE_COOKIE}=${source}; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=${30 * 86400}`);
 });
 
+// Page attribution (src/pages.ts): counts a view of a public page by a signed-out person, and
+// remembers the first such page until they sign up. Signed-in users and bots aren't counted.
+app.use("*", async (c, next) => {
+  await next();
+  const path = c.req.path;
+  if (c.req.method !== "GET" || c.res.status !== 200 || !isTrackedPage(path)) return;
+  if (readCookie(c, SESSION_COOKIE) || !isPersonViewing(c.req.header("User-Agent"), c.req.header("Sec-Purpose") ?? c.req.header("Purpose"))) return;
+  c.executionCtx.waitUntil(recordView(c.env.DB, path).catch(() => {}));
+  if (validPage(readCookie(c, LANDING_COOKIE))) return;
+  c.res = new Response(c.res.body, c.res);
+  c.res.headers.append("Set-Cookie", `${LANDING_COOKIE}=${encodeURIComponent(path)}; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=${30 * 86400}`);
+});
+
 // REST API for personal API keys (Pro). Authenticated by the key, never by the session cookie.
 app.route("/api/v1", api);
 
@@ -151,6 +166,10 @@ app.get("/docs", (c) => c.html(docsPage(site(c))));
 app.get("/privacy", (c) => c.html(privacyPage(site(c))));
 app.get("/terms", (c) => c.html(termsPage(site(c))));
 app.get("/support", (c) => c.html(supportPage(site(c))));
+app.get("/tools", (c) => c.html(toolsIndexPage()));
+app.get("/tools/context-window", (c) => c.html(contextWindowPage()));
+app.get("/tools/continue-in-new-chat", (c) => c.html(continueInNewChatPage()));
+app.get("/tools/chatgpt-export-viewer", (c) => c.html(exportViewerPage()));
 app.get("/what-ai-knows", (c) => c.html(whatAiKnowsPage(CURIOUS_PROMPT)));
 
 // Guides and blog posts (src/content). An unknown slug falls through to the 404 page.
@@ -168,7 +187,7 @@ app.get("/blog/:slug", async (c, next) => {
 app.get("/sitemap.xml", (c) => {
   const day = (d: string) => `<lastmod>${d}</lastmod>`;
   const urls = [
-    ...["/", "/what-ai-knows", "/guides", "/blog", "/docs", "/support", "/privacy", "/terms"].map((p) => `<url><loc>${SITE_URL}${p}</loc></url>`),
+    ...STATIC_PUBLIC_PAGES.map((p) => `<url><loc>${SITE_URL}${p}</loc></url>`),
     ...ARTICLES.map((a) => `<url><loc>${SITE_URL}${articlePath(a)}</loc>${day(a.updated ?? a.published)}</url>`)
   ];
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
@@ -266,6 +285,8 @@ app.get("/login", async (c) => {
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
   const next = safeNext(c.req.query("next"));
+  // The page the visitor clicked sign-in on, for /stats (recorded only if this creates an account).
+  const from = signupPage(next, c.req.header("Referer"), c.env.PUBLIC_URL);
 
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", c.env.GOOGLE_CLIENT_ID);
@@ -278,7 +299,7 @@ app.get("/login", async (c) => {
   url.searchParams.set("prompt", "select_account");
   c.header(
     "Set-Cookie",
-    `${LOGIN_COOKIE}=${state}|${verifier}|${encodeURIComponent(next)}; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=600`
+    `${LOGIN_COOKIE}=${state}|${verifier}|${encodeURIComponent(next)}|${encodeURIComponent(from)}; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=600`
   );
   return c.redirect(url.toString());
 });
@@ -294,7 +315,7 @@ interface GoogleIdToken {
 
 app.get("/auth/google/callback", async (c) => {
   const cookie = readCookie(c, LOGIN_COOKIE);
-  const [expectedState, verifier, encodedNext] = cookie?.split("|") ?? [];
+  const [expectedState, verifier, encodedNext, encodedFrom] = cookie?.split("|") ?? [];
   const code = c.req.query("code");
   if (!code || !expectedState || !verifier || c.req.query("state") !== expectedState) {
     return c.html(errorPage("Sign-in expired or was started in another browser. Please try again."), 400);
@@ -343,10 +364,15 @@ app.get("/auth/google/callback", async (c) => {
   // A new account records who invited it and where it came from (an existing one keeps its own).
   const ref = readCookie(c, REF_COOKIE) ?? "";
   const source = readCookie(c, SOURCE_COOKIE);
+  // Which page led here: the page sign-in was clicked on, and the first public page seen (or,
+  // without one, the same label: an AI app's connect flow, or straight to sign-in).
+  // A sign-in started before this was deployed has no page in its cookie: both stay null.
+  const signupFrom = validPage(encodedFrom);
+  const landing = validPage(readCookie(c, LANDING_COOKIE)) ?? signupFrom;
   const user = await c.env.DB.prepare(
-    `INSERT INTO users (id, google_sub, email, referral_code, referred_by, source)
+    `INSERT INTO users (id, google_sub, email, referral_code, referred_by, source, landing_page, signup_page)
      VALUES (?1, ?2, ?3, ?4, (SELECT id FROM users WHERE referral_code = ?5),
-             COALESCE((SELECT 'invite' FROM users WHERE referral_code = ?5), ?6))
+             COALESCE((SELECT 'invite' FROM users WHERE referral_code = ?5), ?6), ?7, ?8)
      ON CONFLICT (google_sub) DO UPDATE SET email = excluded.email
      RETURNING id`
   )
@@ -356,7 +382,9 @@ app.get("/auth/google/callback", async (c) => {
       email,
       newReferralCode(),
       REFERRAL_CODE.test(ref) ? ref : null,
-      source && /^[a-z0-9.-]{1,40}$/.test(source) ? source : "direct"
+      source && /^[a-z0-9.-]{1,40}$/.test(source) ? source : "direct",
+      landing,
+      signupFrom
     )
     .first<{ id: string }>();
 
@@ -366,6 +394,7 @@ app.get("/auth/google/callback", async (c) => {
   headers.append("Set-Cookie", `${LOGIN_COOKIE}=; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=0`);
   if (ref) headers.append("Set-Cookie", `${REF_COOKIE}=; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=0`);
   if (source) headers.append("Set-Cookie", `${SOURCE_COOKIE}=; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=0`);
+  if (readCookie(c, LANDING_COOKIE)) headers.append("Set-Cookie", `${LANDING_COOKIE}=; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=0`);
   return new Response(null, { status: 302, headers });
 });
 
@@ -512,8 +541,11 @@ app.get("/stats", async (c) => {
   const admins = (c.env.ADMIN_EMAILS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (!userId || !admins.includes(await userEmail(c.env.DB, userId))) return c.html(notFoundPage(!!userId), 404);
   c.header("Cache-Control", "no-store");
-  const [rows, active] = await Promise.all([funnelStats(c.env.DB), activeUsers(c.env.DB)]);
-  return c.html(statsPage(rows, active));
+  // Pages over the last 7, 30 or 90 days, or all time (?days=all).
+  const q = c.req.query("days");
+  const days = q === "all" ? null : [7, 90].includes(Number(q)) ? Number(q) : 30;
+  const [rows, active, pages] = await Promise.all([funnelStats(c.env.DB), activeUsers(c.env.DB), pageStats(c.env.DB, days)]);
+  return c.html(statsPage(rows, active, { days, rows: pages }));
 });
 
 const requireUser = async (c: Ctx, next: () => Promise<void>) => {

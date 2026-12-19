@@ -5,6 +5,7 @@
 // can undo it.
 import type { Env } from "./env";
 import {
+  CATEGORIES,
   CATEGORY_LABELS,
   forgetMemory,
   listActive,
@@ -30,7 +31,8 @@ export const MANUAL_COOLDOWN_MINUTES = 60;
 
 export interface Suggestion {
   id: string;
-  kind: "merge" | "forget";
+  /** merge and forget come from the weekly cleanup (Pro); conflict from the check after an import (everyone). */
+  kind: "merge" | "forget" | "conflict";
   memory_ids: string[];
   content: string | null;
   reason: string;
@@ -78,18 +80,19 @@ Each reason is one short sentence the person will read, e.g. "Both say you're ve
 const line = (m: Memory) =>
   `[${m.id}] (${CATEGORY_LABELS[m.category]}; ${m.explicit ? "said" : "inferred"}; ${m.learned_on ?? m.created_at.slice(0, 10)}) ${m.content}`;
 
-async function askModel(env: Env, memories: Memory[]): Promise<unknown[]> {
+/** One model call that returns the array under `key` in its JSON answer. */
+async function askModel(env: Env, system: string, lines: string[], schema: object, key: string): Promise<unknown[]> {
   const res = (await env.AI!.run(CLEANUP_MODEL as any, {
     messages: [
-      { role: "system", content: prompt(new Date().toISOString().slice(0, 10)) },
-      { role: "user", content: memories.map(line).join("\n") }
+      { role: "system", content: system },
+      { role: "user", content: lines.join("\n") }
     ],
-    response_format: { type: "json_schema", json_schema: SCHEMA },
+    response_format: { type: "json_schema", json_schema: schema },
     max_tokens: 2048,
     temperature: 0
   } as any)) as { response?: unknown };
   const out = typeof res.response === "string" ? JSON.parse(res.response) : res.response;
-  const list = (out as { suggestions?: unknown })?.suggestions;
+  const list = (out as Record<string, unknown> | undefined)?.[key];
   return Array.isArray(list) ? list : [];
 }
 
@@ -125,7 +128,7 @@ export async function cleanupUser(env: Env, userId: string): Promise<number> {
   if (memories.length < 2 || !env.AI) return 0;
   // Dismissed suggestions aren't offered again for the same memories.
   const { results: dismissed } = await db
-    .prepare(`SELECT memory_ids FROM cleanup_suggestions WHERE user_id = ? AND status = 'dismissed'`)
+    .prepare(`SELECT memory_ids FROM cleanup_suggestions WHERE user_id = ? AND status = 'dismissed' AND kind != 'conflict'`)
     .bind(userId)
     .all<{ memory_ids: string }>();
   const seen = new Set(dismissed.map((d) => JSON.parse(d.memory_ids).sort().join(",")));
@@ -136,7 +139,8 @@ export async function cleanupUser(env: Env, userId: string): Promise<number> {
   for (let i = 0; i < memories.length && i / CHUNK < MAX_CHUNKS; i += CHUNK) {
     const chunk = memories.slice(i, i + CHUNK);
     try {
-      found.push(...validate(await askModel(env, chunk), chunk));
+      const raw = await askModel(env, prompt(new Date().toISOString().slice(0, 10)), chunk.map(line), SCHEMA, "suggestions");
+      found.push(...validate(raw, chunk));
       answered++;
     } catch (e) {
       console.error("cleanup model call failed", e);
@@ -147,7 +151,7 @@ export async function cleanupUser(env: Env, userId: string): Promise<number> {
   const fresh = found.filter((s) => !seen.has([...s.memory_ids].sort().join(","))).slice(0, MAX_SUGGESTIONS);
   const ts = new Date().toISOString();
   await db.batch([
-    db.prepare(`DELETE FROM cleanup_suggestions WHERE user_id = ? AND status = 'pending'`).bind(userId),
+    db.prepare(`DELETE FROM cleanup_suggestions WHERE user_id = ? AND status = 'pending' AND kind != 'conflict'`).bind(userId),
     ...fresh.map((s) =>
       db
         .prepare(`INSERT INTO cleanup_suggestions (id, user_id, kind, memory_ids, content, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
@@ -181,10 +185,19 @@ export async function runCleanups(env: Env): Promise<void> {
   }
 }
 
-export async function pendingSuggestions(db: D1Database, userId: string): Promise<SuggestionView[]> {
+/** Pending suggestions: the weekly cleanup's ("cleanup"), the import check's ("conflicts"), or both. */
+export async function pendingSuggestions(
+  db: D1Database,
+  userId: string,
+  which: "cleanup" | "conflicts" | "all" = "cleanup"
+): Promise<SuggestionView[]> {
+  const kinds = which === "all" ? "" : which === "conflicts" ? "AND kind = 'conflict'" : "AND kind != 'conflict'";
   const [{ results }, memories] = await Promise.all([
     db
-      .prepare(`SELECT id, kind, memory_ids, content, reason, created_at FROM cleanup_suggestions WHERE user_id = ? AND status = 'pending' ORDER BY kind, created_at`)
+      .prepare(
+        `SELECT id, kind, memory_ids, content, reason, created_at FROM cleanup_suggestions
+         WHERE user_id = ? AND status = 'pending' ${kinds} ORDER BY kind, created_at`
+      )
       .bind(userId)
       .all<Omit<Suggestion, "memory_ids"> & { memory_ids: string }>(),
     listActive(db, userId)
@@ -204,7 +217,7 @@ export async function countPending(db: D1Database, userId: string): Promise<numb
 /** Applies one pending suggestion. False if it no longer applies (the memories changed). */
 export async function applySuggestion(db: D1Database, userId: string, id: string): Promise<boolean> {
   const s = await db
-    .prepare(`SELECT kind, memory_ids, content FROM cleanup_suggestions WHERE id = ? AND user_id = ? AND status = 'pending'`)
+    .prepare(`SELECT kind, memory_ids, content FROM cleanup_suggestions WHERE id = ? AND user_id = ? AND status = 'pending' AND kind != 'conflict'`)
     .bind(id, userId)
     .first<{ kind: Suggestion["kind"]; memory_ids: string; content: string | null }>();
   if (!s) return false;
@@ -238,4 +251,135 @@ export async function cleanupSettings(db: D1Database, userId: string): Promise<{
 
 export async function setCleanupAuto(db: D1Database, userId: string, auto: boolean): Promise<void> {
   await db.prepare(`UPDATE users SET cleanup_auto = ? WHERE id = ?`).bind(auto ? 1 : 0, userId).run();
+}
+
+// --- Conflicts after an import (every plan) --------------------------------------------
+// People favour different AI apps for different things, so each app's memory is up to date on
+// different topics. Right after an import into an account that already had memories, one pass
+// compares the new memories with the old ones and lists pairs that can't both be true. The user
+// keeps one of each pair (the other is forgotten) or keeps both.
+
+/** Lines per model call, model calls per import, and conflicts kept per import. */
+const CONFLICT_CHUNK = 140;
+const NEW_PER_BLOCK = 40;
+const MAX_CONFLICT_CALLS = 6;
+const MAX_CONFLICTS = 20;
+
+const CONFLICT_SCHEMA = {
+  type: "object",
+  properties: {
+    conflicts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { ids: { type: "array", items: { type: "string" } }, reason: { type: "string" } },
+        required: ["ids", "reason"]
+      }
+    }
+  },
+  required: ["conflicts"]
+};
+
+const CONFLICT_PROMPT = `You find contradictions in a person's long-term memory, which their AI assistants share. They just imported memories from one AI assistant into memory that already held facts from others, and each assistant may be up to date on different things.
+
+Each line is one memory: [id] NEW or OLD (category; date learned) text. NEW lines were just imported. OLD lines were already there.
+
+For each NEW memory, check whether an OLD memory says something that cannot also be true now. Report it when they give different answers about the same thing: where the person lives, their job, a project's status or plans, who someone is to them, or a preference that points the other way (long answers vs short answers).
+
+Do not report: the same fact in other words, one memory adding detail to the other ("Is vegetarian" and "Is vegetarian and avoids dairy"), facts that are related but can both be true, or one more item in something that can hold many (a second sibling, friend, project or hobby is not a contradiction).
+
+Answer in this shape, copying ids exactly as they appear inside the brackets, with at least one NEW and one OLD id per conflict (at most three ids):
+{"conflicts":[{"ids":["<OLD id>","<NEW id>"],"reason":"These disagree about where you live."}]}
+Each reason is one short sentence the person will read that names what the memories disagree about. Use each id at most once. If nothing contradicts, answer {"conflicts":[]}.`;
+
+const conflictLine = (fresh: Set<string>) => (m: Memory) => {
+  const isNew = fresh.has(m.id);
+  // An imported memory's created_at is the import itself, so only its own date tells when it was true.
+  const learned = m.learned_on ?? (isNew ? "unknown" : m.created_at.slice(0, 10));
+  return `[${m.id}] ${isNew ? "NEW" : "OLD"} (${CATEGORY_LABELS[m.category]}; ${learned}) ${m.content}`;
+};
+
+/** Groups old and new memories of the same category, then packs the groups into model calls. */
+export function conflictBatches(existing: Memory[], fresh: Memory[]): Memory[][] {
+  const blocks: Memory[][] = [];
+  for (const cat of CATEGORIES) {
+    const n = fresh.filter((m) => m.category === cat);
+    const e = existing.filter((m) => m.category === cat);
+    if (!n.length || !e.length) continue;
+    if (n.length + e.length <= CONFLICT_CHUNK) {
+      blocks.push([...e, ...n]);
+      continue;
+    }
+    const oldPer = CONFLICT_CHUNK - NEW_PER_BLOCK;
+    for (let i = 0; i < n.length; i += NEW_PER_BLOCK) {
+      for (let j = 0; j < e.length; j += oldPer) blocks.push([...e.slice(j, j + oldPer), ...n.slice(i, i + NEW_PER_BLOCK)]);
+    }
+  }
+  // Small categories share a call, which also lets the model catch the odd clash across categories.
+  const batches: Memory[][] = [];
+  for (const b of blocks) {
+    const fit = batches.find((x) => x.length + b.length <= CONFLICT_CHUNK);
+    if (fit) fit.push(...b);
+    else batches.push([...b]);
+  }
+  return batches;
+}
+
+/** Keeps conflicts between real memories, with at least one new and one old, each memory used once. */
+export function validateConflicts(raw: unknown[], batch: Memory[], fresh: Set<string>, used: Set<string>) {
+  const known = new Set(batch.map((m) => m.id));
+  const out: Omit<Suggestion, "id" | "created_at">[] = [];
+  for (const r of raw as { ids?: unknown; reason?: unknown }[]) {
+    if (!r || !Array.isArray(r.ids) || typeof r.reason !== "string" || !r.reason.trim()) continue;
+    const ids = [...new Set(r.ids.filter((i): i is string => typeof i === "string"))];
+    if (ids.length < 2 || ids.length > 3 || ids.some((i) => !known.has(i) || used.has(i))) continue;
+    if (!ids.some((i) => fresh.has(i)) || ids.every((i) => fresh.has(i))) continue;
+    out.push({ kind: "conflict", memory_ids: ids, content: null, reason: r.reason.trim().slice(0, 200) });
+    ids.forEach((i) => used.add(i));
+  }
+  return out;
+}
+
+/** Compares just-imported memories with the ones the account already had. Returns how many conflicts it saved. */
+export async function findImportConflicts(env: Env, userId: string, existing: Memory[], imported: Memory[]): Promise<number> {
+  if (!env.AI || !existing.length || !imported.length) return 0;
+  const fresh = new Set(imported.map((m) => m.id));
+  const batches = conflictBatches(existing, imported);
+  if (batches.length > MAX_CONFLICT_CALLS) console.log(`import conflicts: checking ${MAX_CONFLICT_CALLS} of ${batches.length} batches`);
+  const checked = batches.slice(0, MAX_CONFLICT_CALLS);
+  // In parallel, so the person waits for one model call rather than six.
+  const answers = await Promise.allSettled(
+    checked.map((b) => askModel(env, CONFLICT_PROMPT, b.map(conflictLine(fresh)), CONFLICT_SCHEMA, "conflicts"))
+  );
+  const used = new Set<string>();
+  const found: Omit<Suggestion, "id" | "created_at">[] = [];
+  answers.forEach((a, i) => {
+    if (a.status === "fulfilled") found.push(...validateConflicts(a.value, checked[i], fresh, used));
+    else console.error("import conflict check failed", a.reason);
+  });
+  const keep = found.slice(0, MAX_CONFLICTS);
+  if (!keep.length) return 0;
+  const ts = new Date().toISOString();
+  await env.DB.batch(
+    keep.map((s) =>
+      env.DB
+        .prepare(`INSERT INTO cleanup_suggestions (id, user_id, kind, memory_ids, content, reason, created_at) VALUES (?, ?, 'conflict', ?, NULL, ?, ?)`)
+        .bind(newId(), userId, JSON.stringify(s.memory_ids), s.reason, ts)
+    )
+  );
+  return keep.length;
+}
+
+/** The user picked the memory that's right: the others in the conflict are forgotten. False if it no longer applies. */
+export async function keepFromConflict(db: D1Database, userId: string, id: string, keepId: string): Promise<boolean> {
+  const s = await db
+    .prepare(`SELECT memory_ids FROM cleanup_suggestions WHERE id = ? AND user_id = ? AND status = 'pending' AND kind = 'conflict'`)
+    .bind(id, userId)
+    .first<{ memory_ids: string }>();
+  if (!s) return false;
+  const ids = JSON.parse(s.memory_ids) as string[];
+  if (!ids.includes(keepId)) return false;
+  for (const other of ids) if (other !== keepId) await forgetMemory(db, userId, other);
+  await resolve(db, userId, id, "applied");
+  return true;
 }

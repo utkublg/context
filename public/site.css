@@ -451,3 +451,17 @@ section.band { padding-block: 72px; }
 .ev-msg div { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .ev-msg.assistant div { color: var(--muted); }
 @media (max-width: 760px) { .ev-grid { grid-template-columns: 1fr; } .ev-list { max-height: 40vh; } }
+
+/* Conflicts after an import: pick the memory that's true now. */
+.conflict { padding: 16px; }
+.conflict-why { margin: 0 0 12px; font-weight: 600; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.choice { display: flex; flex-direction: column; gap: 8px; background: var(--ground); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.choice.suggested { border-color: color-mix(in srgb, var(--said) 45%, var(--line)); }
+.choice .meta { margin-top: 0; }
+.choice .btn { align-self: flex-start; margin-top: auto; }
+.tag.newer { color: var(--said); background: var(--said-bg); }
+.conflict .both { margin-top: 10px; }
+.conflict .both button { background: none; border: 0; padding: 4px 0; color: var(--muted); font: inherit; font-size: .9rem; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.conflict .both button:hover { color: var(--ink); }
+#conflicts-done[hidden] { display: none; }

@@ -564,7 +564,7 @@ export function articlePage(a: Article): Html {
 
 export function memoriesPage(
   memories: Memory[],
-  opts: { query?: string; total?: number; invite?: InviteNote; cleanupCount?: number; setup?: SetupState; finished?: [string, string] } = {}
+  opts: { query?: string; total?: number; invite?: InviteNote; cleanupCount?: number; conflictCount?: number; setup?: SetupState; finished?: [string, string] } = {}
 ): Html {
   const query = opts.query ?? "";
   const total = opts.total ?? memories.length;
@@ -605,6 +605,9 @@ export function memoriesPage(
     "Your Context",
     html`${opts.setup ? setupChecklist(opts.setup) : opts.finished ? setupFinished(...opts.finished) : ""}
       ${opts.invite?.justConnected ? inviteNote(opts.invite) : ""}
+      ${opts.conflictCount
+        ? html`<p class="note">${opts.conflictCount} fact${opts.conflictCount === 1 ? "" : "s"} you brought in disagree${opts.conflictCount === 1 ? "s" : ""} with what Context already knew. <a href="/conflicts">Pick what's right</a></p>`
+        : ""}
       ${opts.cleanupCount
         ? html`<p class="note">Cleanup found ${opts.cleanupCount} thing${opts.cleanupCount === 1 ? "" : "s"} to tidy up. <a href="/cleanup">Review</a></p>`
         : ""}
@@ -938,28 +941,120 @@ export function importPage(prompt: string): Html {
               </select>
             </label>
             <textarea name="text" required aria-label="Pasted memories" placeholder="[preferences] [said] [2024-03-02] Prefers concise answers..."></textarea>
-            <div><button class="btn btn-primary">Bring them in</button></div>
+            <div><button class="btn btn-primary" data-busy="Bringing them in…">Bring them in</button></div>
           </form>
         </div></li>
-      </ol>`,
+      </ol>
+      <script>
+        // Bringing memories in also checks them against what's already there, which takes a few seconds.
+        document.addEventListener("submit", (e) => {
+          const b = e.target.querySelector("[data-busy]");
+          if (b) setTimeout(() => { b.disabled = true; b.textContent = b.dataset.busy; });
+        });
+      </script>`,
     { signedIn: true, current: "/import" }
   );
 }
 
-export function importResultPage(saved: number, skipped: string[], limitNote?: string): Html {
+export function importResultPage(saved: number, skipped: string[], limitNote?: string, conflicts: SuggestionView[] = []): Html {
+  const notes = html`${limitNote ? html`<p class="warn">Some lines weren't brought in. ${limitNote}</p>` : ""}
+    ${skipped.length
+      ? html`<p class="muted" style="margin-top:16px">${skipped.length} line(s) couldn't be read, so they were skipped:</p>
+          <pre>${skipped.join("\n")}</pre>`
+      : ""}`;
+  if (conflicts.length) {
+    const n = conflicts.length;
+    return layout(
+      "Imported",
+      html`<p class="muted" style="margin-bottom:4px">Brought in ${saved} memor${saved === 1 ? "y" : "ies"}.</p>
+        <h1>${n === 1 ? "One of them disagrees" : `${n} of them disagree`} with what Context already knew</h1>
+        <p class="lead">Usually one app just knew something more recent. Keep the one that's true now, and Context forgets the other.</p>
+        ${conflictList(conflicts, html`<p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`)}
+        <p id="conflicts-later" class="muted" style="margin-top:20px;font-size:.92rem"><a href="/">Do this later</a>. They'll wait for you on your memories page.</p>
+        ${notes}`,
+      { signedIn: true, current: "/import" }
+    );
+  }
   return layout(
     "Imported",
     html`<div class="empty">
         ${Crab(saved > 0 ? "happy" : "confused")}
         <h1>${saved > 0 ? html`Brought in ${saved} memor${saved === 1 ? "y" : "ies"}` : "Nothing was brought in"}</h1>
       </div>
-      ${limitNote ? html`<p class="warn">Some lines weren't brought in. ${limitNote}</p>` : ""}
-      ${skipped.length
-        ? html`<p class="muted" style="margin-top:16px">${skipped.length} line(s) couldn't be read, so they were skipped:</p>
-            <pre>${skipped.join("\n")}</pre>`
-        : ""}
+      ${notes}
       <p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`,
     { signedIn: true, current: "/import" }
+  );
+}
+
+// --- Conflicts after an import ----------------------------------------------------
+
+/** When a memory was true, if we know. Imported without a date, its created_at is only the import itself. */
+function knownDate(m: Memory, checkedAt: string): string | null {
+  if (m.learned_on) return m.learned_on;
+  return Date.parse(checkedAt) - Date.parse(m.created_at) < 15 * 60_000 ? null : m.created_at.slice(0, 10);
+}
+
+function conflictCard(s: SuggestionView): Html {
+  const dated = s.memories.map((m) => ({ m, date: knownDate(m, s.created_at) }));
+  // Suggest the newest only when every date is known and one is clearly the latest.
+  const dates = dated.map((d) => d.date);
+  const latest = dates.every(Boolean) ? [...dates].sort().at(-1)! : null;
+  const newest = latest && dates.filter((d) => d === latest).length === 1 ? latest : null;
+  if (newest) dated.sort((a, b) => (b.date! > a.date! ? 1 : -1));
+  return html`<div class="card conflict" data-conflict>
+    <p class="conflict-why">${s.reason}</p>
+    <div class="choices">
+      ${dated.map(({ m, date }) => {
+        const isNewest = !!newest && date === newest;
+        return html`<form class="choice${isNewest ? " suggested" : ""}" method="post" action="/conflicts/${s.id}/keep">
+          <input type="hidden" name="keep" value="${m.id}">
+          <div class="memory-text">${m.content}</div>
+          <div class="meta">
+            ${isNewest ? html`<span class="tag newer">Newer</span>` : ""}
+            ${m.explicit ? "" : html`<span class="tag assumed">AI guessed</span>`}
+            <span>From ${m.source}</span>
+            <span>${!date ? "Date unknown" : m.learned_on ? `Learned ${formatDate(date)}` : `Saved ${formatDate(date)}`}</span>
+          </div>
+          <button class="btn ${isNewest ? "btn-primary" : "btn-ghost"} btn-small">Keep this</button>
+        </form>`;
+      })}
+    </div>
+    <form class="both" method="post" action="/conflicts/${s.id}/both"><button>Both are right</button></form>
+  </div>`;
+}
+
+/** The conflict cards, plus a script that resolves them in place. `done` shows once the last one is sorted. */
+function conflictList(items: SuggestionView[], done: Html): Html {
+  return html`<div id="conflicts">${items.map(conflictCard)}</div>
+    <div id="conflicts-done" class="empty" hidden>${Crab("happy")}<p class="lead">All sorted. Every app now gets the same facts.</p>${done}</div>
+    <script>
+      // Resolve each conflict without reloading the page. Without JavaScript the forms post as normal.
+      document.addEventListener("submit", async (e) => {
+        const card = e.target.closest("[data-conflict]");
+        if (!card) return;
+        e.preventDefault();
+        card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        const res = await fetch(e.target.action, { method: "POST", body: new FormData(e.target), headers: { "X-Fragment": "1" } });
+        if (res.status !== 204) return location.reload();
+        card.remove();
+        if (document.querySelector("[data-conflict]")) return;
+        document.getElementById("conflicts-done").hidden = false;
+        document.getElementById("conflicts-later")?.remove();
+      });
+    </script>`;
+}
+
+export function conflictsPage(items: SuggestionView[]): Html {
+  const back = html`<p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`;
+  return layout(
+    "Pick what's right",
+    items.length
+      ? html`<h1>Pick what's right</h1>
+          <p class="lead">These facts disagree, usually because one app knew something more recent than another. Keep the one that's true now, and Context forgets the other.</p>
+          ${conflictList(items, back)}`
+      : html`<div class="empty">${Crab("happy")}<h1>Nothing to sort out</h1><p class="lead">None of your memories disagree right now.</p>${back}</div>`,
+    { signedIn: true }
   );
 }
 
@@ -1506,7 +1601,7 @@ export function privacyPage(site: Site): Html {
     "Privacy Policy",
     html`<div class="legal">
       <h1>Privacy Policy</h1>
-      <p class="muted">Last updated 9 December 2026. Context (keepyourcontext.com) is operated by ${site.company} ("we").</p>
+      <p class="muted">Last updated 19 December 2026. Context (keepyourcontext.com) is operated by ${site.company} ("we").</p>
       <h2>What we collect</h2>
       <ul>
         <li><strong>Account:</strong> your Google account's email address and its stable account ID, used only to sign you in. We don't receive your Google password, contacts or any other Google data.</li>
@@ -1524,10 +1619,11 @@ export function privacyPage(site: Site): Html {
       <h2>How we use it</h2>
       <p>Only to provide Context: to show you your memories and to give them to the AI assistants you've connected, when they ask. We don't sell your data, use it for advertising, or use it to train AI models.</p>
       <p>On Pro, four features process your data with AI models run by Cloudflare (Workers AI) on our behalf. Search by meaning turns each memory and each work checkpoint into a list of numbers (an embedding) that we store so searches can match meaning. Weekly cleanup sends your memories to a model that suggests repeats and outdated facts. Work summaries send the checkpoints of a work thread to a model that writes a short summary of it, which we store with the thread. The weekly digest sends the checkpoints you saved that week to a model that writes a short account of your week, which we store with your account. None of these is used to train models, embeddings are deleted along with their memories and checkpoints, summaries along with their threads, and digests along with your account.</p>
+      <p>On every plan, when you import memories into an account that already has some, we send the imported memories and the ones you already had to the same kind of model, which looks for facts that disagree. We store only which memories disagree and a one-sentence reason, so you can choose which to keep. This isn't used to train models either, and it's deleted along with your account.</p>
       <h2>Who it's shared with</h2>
       <ul>
         <li><strong>AI assistants you connect</strong> (for example Claude, ChatGPT, Gemini or Grok) receive memories when they read your Context. What they do with it is governed by their own privacy policies.</li>
-        <li><strong>Service providers:</strong> Cloudflare hosts the service, stores the data and runs the AI models behind Pro search, cleanup, work summaries and weekly digests; Google provides sign-in, and stores your backups in your own Drive if you connect it; Stripe processes Pro payments and receives your email address when you subscribe.</li>
+        <li><strong>Service providers:</strong> Cloudflare hosts the service, stores the data and runs the AI models behind the import conflict check and Pro search, cleanup, work summaries and weekly digests; Google provides sign-in, and stores your backups in your own Drive if you connect it; Stripe processes Pro payments and receives your email address when you subscribe.</li>
         <li>Authorities, only where the law requires it.</li>
       </ul>
       <h2>How long we keep it</h2>
@@ -1561,14 +1657,14 @@ export function termsPage(site: Site): Html {
     "Terms of Service",
     html`<div class="legal">
       <h1>Terms of Service</h1>
-      <p class="muted">Last updated 9 December 2026. These terms are between you and ${site.company} ("we"), the operator of Context (keepyourcontext.com).</p>
+      <p class="muted">Last updated 19 December 2026. These terms are between you and ${site.company} ("we"), the operator of Context (keepyourcontext.com).</p>
       <h2>The service</h2>
       <p>Context stores facts about you, and checkpoints of work in progress, and makes them available to the AI assistants you connect. It is provided as is, and may change or be discontinued. We'll give reasonable notice before shutting it down so you can export your data, and refund any unused prepaid Pro time.</p>
       ${site.source
         ? html`<p>Context's source code is published at <a href="${site.source}">${site.source.replace(/^https:\/\//, "")}</a> under the <a href="${site.source}/blob/main/LICENSE.md">O'Saasy License</a>, which lets you read, change and run your own copy, but not offer it to others as a competing hosted service. These terms cover the hosted service at keepyourcontext.com.</p>`
         : ""}
       <h2>Plans and payment</h2>
-      <p>Both plans are for personal use. The free plan keeps your current memories without history, and the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints of each work thread, with older ones folded into the thread's summary. Pro (${PRO_PRICE_LABEL.month} or ${PRO_PRICE_LABEL.year}, including any VAT or sales tax; prices may be shown in your local currency) also keeps your full history and every checkpoint, and adds search by meaning, AI summaries and a weekly digest of your work, weekly cleanup suggestions, Google Drive backups and personal API keys. Cleanup suggestions, work summaries and digests are written by an AI model and can be wrong, so check them before relying on them; applied cleanup changes can be undone from History. API keys are for your own use; keep them secret, as anyone with a key can read and change your memories. Pro is sold through Stripe's Link service, which is the seller of record and handles payment, receipts, taxes and payment support under its own terms.</p>
+      <p>Both plans are for personal use. The free plan keeps your current memories without history, and the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints of each work thread, with older ones folded into the thread's summary. Pro (${PRO_PRICE_LABEL.month} or ${PRO_PRICE_LABEL.year}, including any VAT or sales tax; prices may be shown in your local currency) also keeps your full history and every checkpoint, and adds search by meaning, AI summaries and a weekly digest of your work, weekly cleanup suggestions, Google Drive backups and personal API keys. Cleanup suggestions, import conflict checks, work summaries and digests are written by an AI model and can be wrong, so check them before relying on them; applied cleanup changes can be undone from History. API keys are for your own use; keep them secret, as anyone with a key can read and change your memories. Pro is sold through Stripe's Link service, which is the seller of record and handles payment, receipts, taxes and payment support under its own terms.</p>
       <p>Pro renews automatically until you cancel. You can cancel at any time from the Account page or Link; Pro continues until the end of the period you've paid for. Afterwards your account moves to the free plan: your memories and work threads stay, your history is deleted after 30 days, each work thread keeps its newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints from its next checkpoint on, and backups, cleanup, work summaries, digests and API keys stop working. Refunds follow Link's refund policy and your statutory rights.</p>
       <h2>Invites</h2>
       <p>When someone who is new to Context signs up with your invite link and approves their first AI assistant, you each get 30 days of Pro free. You can earn up to ${MAX_REFERRAL_REWARDS} periods of 30 days this way. If you already pay for Pro, your free days are saved and start when your paid subscription ends. Free Pro has no cash value and can't be exchanged or transferred. We may withhold or remove free Pro gained through fake, duplicate or automated accounts, and may change or end the invite programme, without affecting free Pro already earned honestly.</p>

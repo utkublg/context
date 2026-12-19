@@ -43,6 +43,7 @@ import {
   accountDeletedPage,
   accountPage,
   cleanupPage,
+  conflictsPage,
   connectPage,
   consentPage,
   docsPage,
@@ -92,6 +93,8 @@ import {
   cleanupUser,
   countPending,
   dismissSuggestion,
+  findImportConflicts,
+  keepFromConflict,
   MANUAL_COOLDOWN_MINUTES,
   pendingSuggestions,
   setCleanupAuto
@@ -508,13 +511,15 @@ const SETUP_HIDDEN_COOKIE = "__Host-context-setup-hidden";
 app.get("/", async (c) => {
   const userId = await sessionUser(c);
   if (!userId) return c.html(landingPage(site(c), undefined, !!readCookie(c, REF_COOKIE)));
-  const [memories, code, connectedAt, cleanupCount, progress] = await Promise.all([
+  const [memories, code, connectedAt, pending, progress] = await Promise.all([
     listActive(c.env.DB, userId),
     referralCode(c.env.DB, userId),
     firstConnectedAt(c.env.DB, userId),
-    countPending(c.env.DB, userId),
+    pendingSuggestions(c.env.DB, userId, "all"),
     setupProgress(c.env.DB, userId)
   ]);
+  const conflictCount = pending.filter((s) => s.kind === "conflict").length;
+  const cleanupCount = pending.length - conflictCount;
   const query = (c.req.query("q") ?? "").trim().slice(0, 200);
   // Right after their first AI app connects, the invite link shows once at the top (the cookie
   // remembers it was seen); otherwise it's a small card at the bottom.
@@ -532,7 +537,7 @@ app.get("/", async (c) => {
       : undefined;
   const finished: [string, string] | undefined =
     done && c.req.query("from") === "setup" ? [progress.apps[0].app, progress.apps[1].app] : undefined;
-  return c.html(memoriesPage(filterMemories(memories, query), { query, total: memories.length, invite, cleanupCount, setup, finished }));
+  return c.html(memoriesPage(filterMemories(memories, query), { query, total: memories.length, invite, cleanupCount, conflictCount, setup, finished }));
 });
 
 // Private funnel numbers. Anyone not in ADMIN_EMAILS gets the normal 404.
@@ -555,6 +560,8 @@ const requireUser = async (c: Ctx, next: () => Promise<void>) => {
   await next();
 };
 app.use("/import", requireUser);
+app.use("/conflicts", requireUser);
+app.use("/conflicts/*", requireUser);
 app.use("/work", requireUser);
 app.use("/work/*", requireUser);
 app.use("/connect", requireUser);
@@ -929,16 +936,51 @@ app.post("/import", async (c) => {
   const source = String(form.get("source") ?? "import").slice(0, 40);
   const { memories, skipped } = parseImport(String(form.get("text") ?? ""));
   // At most 2,500 rows per paste bounds one request's work (saved in batches of 500); larger imports go in parts.
-  const { left: allowance, plan } = await writeAllowance(c.env.DB, c.get("userId"));
+  const userId = c.get("userId");
+  const [{ left: allowance, plan }, before] = await Promise.all([writeAllowance(c.env.DB, userId), listActive(c.env.DB, userId)]);
   const take = Math.min(IMPORT_BATCH, allowance);
-  const saved = await insertMemories(c.env.DB, c.get("userId"), memories.slice(0, take), source);
+  const saved = await insertMemories(c.env.DB, userId, memories.slice(0, take), source);
+  // Bringing memories into an account that already has some: look for facts that now disagree,
+  // so the person can pick the right one straight away (every plan). Shares the account's rate limit.
+  let conflicts = 0;
+  if (before.length && saved.length && (await withinLimit(c.env, userId))) {
+    try {
+      conflicts = await findImportConflicts(c.env, userId, before, saved);
+    } catch (e) {
+      console.error("import conflict check failed", e);
+    }
+  }
   const overLimit =
     memories.length <= take
       ? undefined
       : allowance <= IMPORT_BATCH
         ? limitMessage(plan)
         : `Up to ${IMPORT_BATCH} memories are imported per paste. Paste the remaining lines again to import them.`;
-  return c.html(importResultPage(saved.length, skipped, overLimit));
+  return c.html(
+    importResultPage(saved.length, skipped, overLimit, conflicts ? await conflictsFrom(c.env.DB, userId, saved) : [])
+  );
+});
+
+/** The pending conflicts that involve memories from this import (older ones wait on /conflicts). */
+async function conflictsFrom(db: D1Database, userId: string, imported: Memory[]) {
+  const ids = new Set(imported.map((m) => m.id));
+  return (await pendingSuggestions(db, userId, "conflicts")).filter((s) => s.memory_ids.some((id) => ids.has(id)));
+}
+
+// Facts that disagree after an import. Keeping one forgets the others; "both are right" dismisses it.
+app.get("/conflicts", async (c) => c.html(conflictsPage(await pendingSuggestions(c.env.DB, c.get("userId"), "conflicts"))));
+
+app.post("/conflicts/:id/keep", async (c) => {
+  const keep = String((await c.req.formData()).get("keep") ?? "");
+  const ok = await keepFromConflict(c.env.DB, c.get("userId"), c.req.param("id"), keep);
+  if (isFragment(c)) return c.body(null, ok ? 204 : 409);
+  return c.redirect("/conflicts", 303);
+});
+
+app.post("/conflicts/:id/both", async (c) => {
+  await dismissSuggestion(c.env.DB, c.get("userId"), c.req.param("id"));
+  if (isFragment(c)) return c.body(null, 204);
+  return c.redirect("/conflicts", 303);
 });
 
 app.get("/connect", (c) => c.html(connectPage(`${c.env.PUBLIC_URL}/mcp`, appGuide(c.req.query("app"))?.id)));

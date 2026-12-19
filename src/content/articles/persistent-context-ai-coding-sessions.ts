@@ -39,7 +39,8 @@ const article: Article = {
 <p>Add ChatGPT (from its <a href="/guides/chatgpt-memory-plugin">plugin directory</a>), Claude, Gemini or Grok too, so planning in a chat and building in your editor share the same picture.</p>
 
 <h2>Save and resume work</h2>
-<p>When you stop, say <strong>"checkpoint"</strong> (or "save where we are"). Later, in any connected tool, say <strong>"continue the auth refactor"</strong>, or describe it: "continue that login bug from last week". The agent loads the latest checkpoint and carries on. Each thread shows on your <a href="/work">Work</a> page with every checkpoint.</p>
+<p>When you stop, say <strong>"checkpoint"</strong> (or "save where we are"). Later, in any connected tool, say <strong>"continue the auth refactor"</strong>, or describe it: "continue that login bug from last week". The agent loads the latest checkpoint and carries on. The receipt gives you a phrase to use in a fresh chat. Open the thread on your <a href="/work">Work</a> page to see the saved state.</p>
+<p>For a rule that belongs to one repo, ask “Pin Runtime to Node 22 for the auth refactor.” Keep general coding preferences in shared memory. When switching to an editor without Context, open the thread, edit the project brief and choose <strong>Copy brief</strong>. On Pro, a checkpoint that proposes a different value for the same Runtime pin gives you a choice on the project page. <a href="/docs#work">See how project pins and review work</a>.</p>
 
 <h2>Make it automatic in Claude Code</h2>
 <p>Context's <a href="https://github.com/utkublg/context/tree/main/integrations">integrations</a> include Claude Code hooks and a <code>/checkpoint</code> skill. The hooks make no network calls and need no key:</p>

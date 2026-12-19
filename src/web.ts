@@ -1,3 +1,4 @@
+import { projectFacts, handoffStats, pinStatement } from "./handoffs";
 import { Hono, type Context } from "hono";
 import { AuthorizationError, CimdFetchError } from "@cloudflare/workers-oauth-provider";
 import type { Env, AuthProps } from "./env";
@@ -549,8 +550,8 @@ app.get("/stats", async (c) => {
   // Pages over the last 7, 30 or 90 days, or all time (?days=all).
   const q = c.req.query("days");
   const days = q === "all" ? null : [7, 90].includes(Number(q)) ? Number(q) : 30;
-  const [rows, active, pages] = await Promise.all([funnelStats(c.env.DB), activeUsers(c.env.DB), pageStats(c.env.DB, days)]);
-  return c.html(statsPage(rows, active, { days, rows: pages }));
+  const [rows, active, pages, handoffs] = await Promise.all([funnelStats(c.env.DB), activeUsers(c.env.DB), pageStats(c.env.DB, days), handoffStats(c.env.DB)]);
+  return c.html(statsPage(rows, active, { days, rows: pages }, handoffs));
 });
 
 const requireUser = async (c: Ctx, next: () => Promise<void>) => {
@@ -1039,7 +1040,47 @@ app.get("/work/:id", async (c) => {
     // and merging drops what the carried record repeats.
     checkpoints.push(carriedCheckpoint(thread.id, thread.carried, thread.carried_until));
   }
-  return c.html(threadPage(thread, checkpoints, plan));
+  return c.html(threadPage(thread, checkpoints, plan, await projectFacts(c.env.DB, userId, thread.id), c.req.query("feedback") === "1"));
+});
+
+app.post("/work/:id/feedback", async (c) => {
+  const userId = c.get("userId");
+  const thread = await getThread(c.env.DB,userId,c.req.param("id"));
+  if (!thread) return c.html(notFoundPage(true),404);
+  const answer = String((await c.req.formData()).get("answer"));
+  if (!["nothing","goal","decision","next step","other"].includes(answer)) return c.text("Invalid answer",400);
+  await c.env.DB.prepare(`INSERT INTO handoff_feedback SELECT ?1,date('now'),?2
+    WHERE EXISTS (SELECT 1 FROM handoff_days WHERE user_id=?1 AND day=date('now') AND action IN ('same','cross'))
+    ON CONFLICT(user_id,day) DO UPDATE SET answer=excluded.answer`).bind(userId,answer).run();
+  return c.redirect(`/work/${thread.id}`,303);
+});
+
+app.post("/work/:id/pins", async (c) => {
+  const userId = c.get("userId");
+  const thread = await getThread(c.env.DB, userId, c.req.param("id"));
+  if (!thread) return c.html(notFoundPage(true), 404);
+  const data = await c.req.formData();
+  const field = (name: string) => String(data.get(name) ?? "").trim();
+  const label = field("label");
+  const value = field("value");
+  const proposal = field("proposal");
+  const action = field("action");
+  if (!label || label.length > 60 || value.length > 400) return c.text("Invalid project fact", 400);
+  const db = c.env.DB;
+  if (action === "pin" && value) {
+    // A manual pin only inserts. Concurrent submissions cannot replace an existing pin.
+    const result = await pinStatement(db, thread.id, { label, value }, "free").run();
+    if (!result.meta.changes) return c.text("This label already exists or the project has reached its limit of 20 pins.", 409);
+  } else if (action === "remove") {
+    const result = await db.prepare("DELETE FROM project_facts WHERE thread_id=? AND label=? AND value=? AND coalesce(proposed,'')=?")
+      .bind(thread.id, label, value, proposal).run();
+    if (!result.meta.changes) return c.text("This pin has changed. Reload the project to review it.", 409);
+  } else if ((action === "accept" || action === "keep") && proposal && await getPlan(db,userId) === "pro") {
+    const result = await db.prepare("UPDATE project_facts SET value=CASE WHEN ?='accept' THEN proposed ELSE value END, proposed=NULL WHERE thread_id=? AND label=? AND value=? AND proposed=?")
+      .bind(action, thread.id, label, value, proposal).run();
+    if (!result.meta.changes) return c.text("This proposal has changed. Reload the project to review it.", 409);
+  } else return c.text("Invalid review action", 400);
+  return c.redirect(`/work/${thread.id}#project-facts`, 303);
 });
 
 app.post("/work/:id/status", async (c) => {

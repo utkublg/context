@@ -33,6 +33,7 @@ It's a remote [MCP](https://modelcontextprotocol.io) server on Cloudflare Worker
 - **One memory for every AI app.** Connect ChatGPT, Claude, Gemini and Grok once; what one learns, the others can use.
 - **You can see everything.** Each memory shows which app saved it, when, and whether you said it or the AI guessed it.
 - **You have the last word.** Search, edit, confirm or forget any memory on the website, or ask your AI to.
+- **Resume real work.** Ask a connected assistant to save where you are. Its receipt gives you a phrase for your next chat. On the Work page you can pin project constraints and edit a copy of the brief for any app. Pro shows changes since the previous checkpoint and lets you review proposed updates to a pin.
 - **Bring it in.** Move what ChatGPT or Claude already knows about you in about 30 seconds.
 - **Take it with you.** Download everything as Markdown or JSON at any time, or delete your account and every connected app loses access.
 

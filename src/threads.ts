@@ -1,3 +1,4 @@
+import { pinStatement, type ProjectFact } from "./handoffs";
 import { newId, type Plan } from "./memories";
 
 // Threads carry ongoing work between AI apps. A memory is one sentence about the user; a
@@ -244,7 +245,7 @@ export async function addCheckpoint(
   db: D1Database,
   userId: string,
   plan: Plan,
-  target: { threadId?: string; title?: string; status?: "active" | "done" },
+  target: { threadId?: string; title?: string; status?: "active" | "done"; facts?: ProjectFact[] },
   rawBody: CheckpointBody,
   source: string
 ): Promise<AddResult> {
@@ -276,10 +277,10 @@ export async function addCheckpoint(
     if (!thread) {
       const ts = now();
       thread = { id: newId(), user_id: userId, title: scrubSecrets(title), status: "active", created_at: ts, updated_at: ts };
-      return write(db, plan, thread, body, source, target.status, true);
+      return write(db, plan, thread, body, source, target.status, true, target.facts);
     }
   }
-  return write(db, plan, thread, body, source, target.status, false);
+  return write(db, plan, thread, body, source, target.status, false, target.facts);
 }
 
 async function write(
@@ -289,7 +290,8 @@ async function write(
   body: CheckpointBody,
   source: string,
   status: "active" | "done" | undefined,
-  created: boolean
+  created: boolean,
+  facts: ProjectFact[] = []
 ): Promise<AddResult> {
   const ts = now();
   const checkpoint: Checkpoint = { id: newId(), thread_id: thread.id, source, body, created_at: ts };
@@ -309,6 +311,8 @@ async function write(
       .prepare(`INSERT INTO checkpoints (id, thread_id, user_id, source, body, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
       .bind(checkpoint.id, thread.id, thread.user_id, source, JSON.stringify(body), ts)
   );
+  stmts.push(...facts.map(f => pinStatement(db, thread.id, f, plan)));
+  stmts.push(db.prepare("INSERT OR IGNORE INTO handoff_days VALUES (?,date('now'),'save')").bind(thread.user_id));
   await db.batch(stmts);
   const folded = await compact(db, plan, thread.id);
   return { ok: true, thread: { ...thread, status: newStatus, updated_at: ts }, checkpoint, created, folded };
@@ -421,12 +425,13 @@ export async function deleteThread(db: D1Database, userId: string, id: string): 
 
 /** Every thread with all its checkpoints (oldest first), for the JSON export. */
 export async function exportThreads(db: D1Database, userId: string) {
-  const [threads, cps] = await Promise.all([
+  const [threads, cps, facts] = await Promise.all([
     db.prepare(`SELECT * FROM threads WHERE user_id = ? ORDER BY updated_at DESC`).bind(userId).all<Thread>(),
     db
       .prepare(`SELECT id, thread_id, source, body, created_at FROM checkpoints WHERE user_id = ? ORDER BY created_at, rowid`)
       .bind(userId)
-      .all<{ id: string; thread_id: string; source: string; body: string; created_at: string }>()
+      .all<{ id: string; thread_id: string; source: string; body: string; created_at: string }>(),
+    db.prepare("SELECT f.* FROM project_facts f JOIN threads t ON t.id=f.thread_id WHERE t.user_id=?").bind(userId).all<ProjectFact & {thread_id:string}>()
   ]);
   return threads.results.map((t) => ({
     id: t.id,
@@ -437,6 +442,7 @@ export async function exportThreads(db: D1Database, userId: string) {
     // What older checkpoints left behind once compacted (on Free, those checkpoints are gone).
     carried: t.carried ? { until: t.carried_until, ...(JSON.parse(t.carried) as CheckpointBody) } : null,
     ai_summary: t.summary ? { summary: t.summary, one_line: t.summary_line, written_through: t.summary_until } : null,
+    project_facts: facts.results.filter(f => f.thread_id === t.id).map(({label,value,proposed}) => ({label,value,proposed})),
     checkpoints: cps.results
       .filter((c) => c.thread_id === t.id)
       .map((c) => ({ id: c.id, source: c.source, created_at: c.created_at, ...(JSON.parse(c.body) as CheckpointBody) }))

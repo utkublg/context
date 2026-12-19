@@ -143,7 +143,7 @@ export function continueInNewChatPage() {
       <p class="muted" style="margin-top:20px">Works in ChatGPT, Claude, Gemini, Grok, Cursor and any other AI app. Do it before the chat is completely full: once the app has started summarizing older messages, some details are already gone.</p>
       <h2>Why long chats go wrong</h2>
       <p>Every model has a <a href="/tools/context-window">context window</a>: a limit on how much of the chat it can read at once. Near the limit, apps slow down, stop you, or drop older messages, and the assistant starts forgetting what you told it at the start. A short, complete handoff note gives a new chat everything that matters and nothing that doesn't.</p>
-      ${cta("Skip the copying: say “checkpoint”.", "With Context, any AI app can save the handoff note for you. Say “checkpoint”, then “continue the …” in a new chat or a different app, and it picks up from there. Free.")}
+      ${cta("Skip the copying: say “checkpoint”.", "With Context, ask your connected app to save where you are. Your receipt gives you the phrase to use in a fresh chat. You can also open Work and copy an updated project brief into any app. Free.")}
       ${more("/tools/continue-in-new-chat")}`,
     { current: "/tools", meta: { description, path: "/tools/continue-in-new-chat" } }
   );

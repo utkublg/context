@@ -1,3 +1,4 @@
+import { latestChanges, projectFacts } from "./handoffs";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Env, AuthProps } from "./env";
@@ -314,6 +315,10 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
           .max(120)
           .optional()
           .describe("Start a thread (or reuse the active one with this exact title), e.g. 'Grok import for Context'. Ignored when thread_id is set."),
+        project_facts: z.array(z.object({
+          label: z.string().trim().min(1).max(60),
+          value: z.string().trim().min(1).max(400)
+        })).max(10).optional().describe("Facts or constraints to pin only to this project, e.g. Audience or Budget. Reuse the existing label when a decision changes. On Pro, a changed value is proposed for review. Use remember for facts that apply across projects."),
         goal: z.string().max(600).optional().describe("What this piece of work is trying to achieve. Worth setting on a thread's first checkpoint."),
         state: z.string().min(10).max(4000).describe("Where things stand right now, concretely: what's done, what's in progress, what was just tried and what happened."),
         decisions: z.array(line).max(20).optional().describe("Each decision with why, and the options rejected."),
@@ -333,15 +338,22 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
       }),
       annotations: { title: "Checkpoint work", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
     },
-    async ({ thread_id, title, status, ...fields }) => {
+    async ({ thread_id, title, status, project_facts, ...fields }) => {
       const plan = await getPlan(env.DB, userId);
-      const res = await addCheckpoint(env.DB, userId, plan, { threadId: thread_id, title, status }, fields as CheckpointBody, source);
+      const res = await addCheckpoint(env.DB, userId, plan, { threadId: thread_id, title, status, facts: project_facts }, fields as CheckpointBody, source);
       if (!res.ok) return { ...text(res.error), isError: true };
       const verb = res.created ? "Started thread" : "Checkpoint added to";
       const done = res.thread.status === "done" ? " It's marked done." : "";
-      return text(
-        `${verb} "${res.thread.title}" [${res.thread.id}].${done} Use thread_id ${res.thread.id} for later checkpoints in this conversation, with only what's new or changed; any of the user's AI apps can continue it with resume.`
-      );
+      const body = res.checkpoint.body;
+      const pins = project_facts?.length ? await projectFacts(env.DB, userId, res.thread.id) : [];
+      const receipt = [`${verb} "${res.thread.title}" [${res.thread.id}].${done}`, body.state,
+        project_facts?.length && `Current project pins: ${pins.map(f => f.label + ": " + f.value).join("; ")}. Up to 20 per project.`,
+        pins.some(f => f.proposed) && "There are proposed pin changes to review on the project page.",
+        body.decisions?.length && `Decision: ${body.decisions.at(-1)}`,
+        body.next_steps?.length && `Next: ${body.next_steps[0]}`,
+        `In a fresh chat say “Use Context to continue ${res.thread.title}.”`,
+        `Preview or copy the project brief: ${env.PUBLIC_URL}/work/${res.thread.id}`];
+      return text(receipt.filter(Boolean).join("\n"));
     }
   );
 
@@ -386,16 +398,20 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
           return text(`${lead}\n${list.map(formatThreadLine).join("\n")}`);
         }
       }
-      const [checkpoints, memories, plan] = await Promise.all([
+      const [checkpoints, memories, plan, facts] = await Promise.all([
         getCheckpoints(env.DB, userId, match.id, PRO_RESUME_WINDOW),
         listActive(env.DB, userId),
-        getPlan(env.DB, userId)
+        getPlan(env.DB, userId), projectFacts(env.DB, userId, match.id)
       ]);
       // Checkpoints past the window live on in the carried record (see compact in threads.ts).
       const window = checkpoints.slice(0, resumeWindow(plan));
       if (match.carried && match.carried_until) window.push(carriedCheckpoint(match.id, match.carried, match.carried_until));
       const hits = plan === "pro" ? await hybridSearch(env, userId, memories, match.title, 5) : searchMemories(memories, match.title, 5);
-      return text(formatResume(match, window, hits.map(formatMemory).join("\n")));
+      if (checkpoints.length) await env.DB.prepare("INSERT OR IGNORE INTO handoff_days VALUES (?,date('now'),?)")
+        .bind(userId, checkpoints[0].source === source ? "same" : "cross").run();
+      const pins = facts.map(f => `- ${f.label}: ${f.value}`).join("\n");
+      const feedback = Math.random() < 0.1 ? `Optional handoff feedback: ${env.PUBLIC_URL}/work/${match.id}?feedback=1` : "";
+      return text([plan === "pro" && latestChanges(checkpoints), pins && `Current project constraints (take precedence over earlier checkpoints):\n${pins}`, formatResume(match, window, hits.map(formatMemory).join("\n")), feedback].filter(Boolean).join("\n\n"));
     }
   );
 

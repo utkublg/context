@@ -1,3 +1,4 @@
+import { projectBrief, latestChanges, type ProjectFact, type handoffStats } from "./handoffs";
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import type { AuthRequest, ClientInfo } from "@cloudflare/workers-oauth-provider";
@@ -145,8 +146,8 @@ ${body}
     if (!btn) return;
     const el = document.getElementById(btn.dataset.copy);
     const label = btn.textContent;
-    try { await navigator.clipboard.writeText(el.textContent.trim()); btn.textContent = "Copied"; }
-    catch { getSelection().selectAllChildren(el); btn.textContent = "Selected"; }
+    try { await navigator.clipboard.writeText((el instanceof HTMLTextAreaElement ? el.value : el.textContent.trim())); btn.textContent = "Copied"; }
+    catch { if (el instanceof HTMLTextAreaElement) el.select(); else getSelection().selectAllChildren(el); btn.textContent = "Selected"; }
     setTimeout(() => (btn.textContent = label), 1800);
   });
 </script>
@@ -324,7 +325,7 @@ export function landingPage(site: Site, error?: string, invited = false): Html {
           <ul>
             <li>No limit on memories</li>
             <li>Works with all your AI apps</li>
-            <li>Carry work between apps and devices</li>
+            <li>Resume work in a fresh chat or copy a project brief</li>
             <li>See, fix and confirm what AI saved</li>
             <li>Bring in, search and download</li>
             <li class="off">Changes can't be undone</li>
@@ -336,6 +337,7 @@ export function landingPage(site: Site, error?: string, invited = false): Html {
           <div class="price"><span id="price">$5</span> <small id="per">a month</small></div>
           <ul>
             <li>Everything in Free</li>
+            <li>Review changes to pinned project decisions</li>
             <li>Undo any change, get back anything deleted</li>
             <li>Search memories and work by meaning</li>
             <li>AI summaries and a weekly digest of your work</li>
@@ -572,6 +574,7 @@ export function memoriesPage(
     return layout(
       "Your Context",
       html`<h1>Let's set up Context</h1>
+        ${opts.setup.apps.length ? firstHandoff() : ""}
         ${setupChecklist(opts.setup, "Five short steps. Each one ticks itself off when it's done.")}
         ${opts.invite?.justConnected ? inviteNote(opts.invite) : ""}`,
       { signedIn: true, current: "/" }
@@ -603,7 +606,7 @@ export function memoriesPage(
   });
   return layout(
     "Your Context",
-    html`${opts.setup ? setupChecklist(opts.setup) : opts.finished ? setupFinished(...opts.finished) : ""}
+    html`${opts.setup?.apps.length ? firstHandoff() : ""}${opts.setup ? setupChecklist(opts.setup) : opts.finished ? setupFinished(...opts.finished) : ""}
       ${opts.invite?.justConnected ? inviteNote(opts.invite) : ""}
       ${opts.conflictCount
         ? html`<p class="note">${opts.conflictCount} fact${opts.conflictCount === 1 ? "" : "s"} you brought in disagree${opts.conflictCount === 1 ? "s" : ""} with what Context already knew. <a href="/conflicts">Pick what's right</a></p>`
@@ -803,7 +806,7 @@ export function threadsPage(v: WorkView): Html {
       html`<div class="empty">
         ${Crab("curious")}
         <h1>No work saved yet</h1>
-        <p class="lead">When you're in the middle of something, ask your AI to <b>checkpoint</b> it. Then ask any of your other AI apps to <b>continue</b> it, on any device.</p>
+        ${firstHandoff()}
         <div class="row"><a class="btn btn-ghost" href="/docs#work">How it works</a></div>
       </div>`,
       { signedIn: true, current: "/work" }
@@ -850,7 +853,7 @@ const list = (title: string, xs?: string[]) =>
 const verbatimBlocks = (vs?: { label?: string; text: string }[]) =>
   vs?.length ? html`<h3>Exact text</h3>${vs.map((v) => html`${v.label ? html`<p class="muted">${v.label}</p>` : ""}<pre>${v.text}</pre>`)}` : "";
 
-export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan): Html {
+export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan, facts: ProjectFact[] = [], feedback = false): Html {
   const real = checkpoints.filter((c) => c.id !== CARRIED_ID);
   const m = checkpoints.length ? mergeCheckpoints(checkpoints) : null;
   const done = t.status === "done";
@@ -859,6 +862,32 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan): Ht
     html`<p class="muted"><a href="/work">← Work</a></p>
       <h1>${t.title}</h1>
       <div class="meta">${STATUS_TAG[statusLabel(t)]}<span>Started ${formatDate(t.created_at)}</span><span>Updated ${formatDate(t.updated_at)}</span></div>
+      <section class="card thread-state">
+        <h2>Take this project to a fresh chat</h2>
+        <p>In a connected app, say “Use Context to continue ${t.title}.” For any other chat, edit and copy this brief. Edits here apply only to the copy.</p>
+        <label for="project-brief">Project brief</label>
+        <textarea id="project-brief" rows="8">${[plan === "pro" && latestChanges(real), projectBrief(t, checkpoints, facts)].filter(Boolean).join("\n\n")}</textarea>
+        <button class="btn btn-primary" type="button" data-copy="project-brief">Copy brief</button>
+      </section>
+      ${feedback ? html`<form method="post" class="card" action="/work/${t.id}/feedback"><label>What did you still have to explain?
+        <select name="answer">${["nothing","goal","decision","next step","other"].map(a => html`<option>${a}</option>`)}</select></label>
+        <button class="btn btn-ghost">Send feedback</button></form>` : ""}
+      <section id="project-facts" class="card thread-state"><h2>Pinned project facts</h2>
+        <p>Save constraints here for this project. For preferences that apply to all your work, <a href="/">use your shared memory</a>.</p>
+        ${facts.map(f => html`<form method="post" action="/work/${t.id}/pins">
+          <p><strong>${f.label}</strong> · ${f.value}</p>
+          <input type="hidden" name="label" value="${f.label}"><input type="hidden" name="value" value="${f.value}">
+          <input type="hidden" name="proposal" value="${f.proposed ?? ""}">
+          ${plan === "pro" && f.proposed ? html`<p>Checkpoint proposes: ${f.proposed}</p>
+            <button name="action" value="accept">Use proposed value</button> <button name="action" value="keep">Keep current value</button>` : ""}
+          <button name="action" value="remove">Remove pin</button></form>`)}
+        <form method="post" action="/work/${t.id}/pins">
+          <label>Label <input name="label" maxlength="60" placeholder="Audience" required></label>
+          <label>Project fact <input name="value" maxlength="400" required></label>
+          <button class="btn btn-ghost" name="action" value="pin">Pin to this project</button>
+        </form>
+        ${plan === "free" ? html`<p><a href="/account">Pro</a> lets you review changes when a checkpoint proposes a new value for a pin.</p>` : ""}
+      </section>
       ${t.summary
         ? html`<section class="card thread-state">
             <h2>Story so far</h2>
@@ -1230,6 +1259,14 @@ function connectSteps(mcpUrl: string): Html {
       <pre>${ASSISTANT_INSTRUCTIONS}</pre>`;
 }
 
+function firstHandoff(): Html {
+  return html`<section class="card"><h2>Try your first handoff</h2>
+    <p>In a chat where you’re already working on something, send this message.</p>
+    <div class="copy-row"><code id="first-handoff">Use Context to save where we are. Give me the project name and what to say in a fresh chat.</code>
+    <button class="btn btn-ghost" type="button" data-copy="first-handoff">Copy message</button></div>
+    <p>Open a fresh chat in the same app and use the phrase on your receipt.</p></section>`;
+}
+
 export function connectPage(mcpUrl: string, chosen?: AppId): Html {
   const app = appGuide(chosen);
   return layout(
@@ -1238,7 +1275,7 @@ export function connectPage(mcpUrl: string, chosen?: AppId): Html {
       <p class="lead">Pick the app. You do this once for each AI app you use.</p>
       ${appPicker("/connect", chosen)}
       ${app
-        ? html`${oneAppGuide(app, mcpUrl)}
+        ? html`${oneAppGuide(app, mcpUrl)}${firstHandoff()}
             <h2>Then add Context's note to ${app.name}'s settings</h2>
             <p class="muted">So it checks Context in every chat without being asked.</p>
             ${settingsNote(`In ${app.name}: ${app.settings}`, "instructions")}`
@@ -1534,6 +1571,7 @@ export function docsPage(site: Site): Html {
             <li><strong>Full history:</strong> every edited, merged or forgotten memory is kept, and you can restore any of them from the History page.</li>
             <li><strong>Search by meaning:</strong> your AI apps find memories that match what you mean, not only the words you used. A search for “dinner ideas” finds “Is vegetarian”.</li>
             <li><strong>AI summaries of your work:</strong> long work threads get a short “story so far” and a one-line status, written by AI from their checkpoints, so any app you continue in gets up to speed quickly.</li>
+            <li><strong>Project change review:</strong> compare the latest checkpoint with the previous one and choose which value to keep when an assistant proposes changing a project pin.</li>
             <li><strong>Weekly digest:</strong> every Monday, your Work page sums up the week before: what you worked on and in which apps, what got decided, and which threads have gone quiet.</li>
             <li><strong>Search your work by meaning:</strong> find a thread by describing it, even when it never used those words.</li>
             <li><strong>Automatic cleanup:</strong> once a week, Context suggests combining memories that repeat each other and forgetting ones that are out of date. You approve each change, or let it combine repeats by itself.</li>
@@ -1611,6 +1649,7 @@ export function privacyPage(site: Site): Html {
         <li><strong>Billing (Pro only):</strong> payments are handled by Stripe, through its Link service, which is the seller of record. We never see your card details; we keep only the Stripe customer and subscription IDs needed to know your plan.</li>
         <li><strong>API keys (Pro):</strong> a name and a scrambled form (hash) of each key you create, and when it was last used. We can't read the keys themselves.</li>
         <li><strong>Google Drive backups (Pro):</strong> if you connect Google Drive, the email address of that Google account and an encrypted token that lets us add files to a folder we create. We can only see the files Context makes, never the rest of your Drive.</li>
+        <li><strong>Project handoffs:</strong> pins and proposed changes belong to their work thread. We count the days you save and resume, whether the saving and resuming apps match, and optional multiple-choice feedback. These counts contain no project or conversation text.</li>
         <li><strong>Connected assistants:</strong> which AI apps you've approved, when each last used your Context, and the access tokens they use.</li>
         <li><strong>How you found us:</strong> a short label such as "reddit.com", "invite" or "direct", taken from the link or site that brought you here. A cookie holds it for up to 30 days until you sign up. We keep only the label, never the full address.</li>
         <li><strong>Which page you signed up from:</strong> the first page of this site you opened and the page where you clicked sign-in (for example "/guides" or "/tools/context-window"), or a note that you came from an AI app. A cookie holds the first page for up to 30 days until you sign up. Separately, we count how many times each public page is opened by visitors who aren't signed in: a number per page per day, with nothing about who opened it.</li>
@@ -2000,7 +2039,7 @@ export function accountDeletedPage(): Html {
 
 // --- Stats (ADMIN_EMAILS only) ----------------------------------------------------
 
-export function statsPage(rows: SourceStats[], active: ActiveUsers, pages: { days: number | null; rows: PageStats[] }): Html {
+export function statsPage(rows: SourceStats[], active: ActiveUsers, pages: { days: number | null; rows: PageStats[] }, handoffs: Awaited<ReturnType<typeof handoffStats>>): Html {
   const sum = (k: Exclude<keyof SourceStats, "source">) => rows.reduce((n, r) => n + (r[k] ?? 0), 0);
   const t = {
     signups: sum("signups"), last7: sum("last7"), last30: sum("last30"), connected: sum("connected"), saved: sum("saved"),
@@ -2023,6 +2062,11 @@ export function statsPage(rows: SourceStats[], active: ActiveUsers, pages: { day
         .table-scroll { overflow-x: auto; }
       </style>
       <h1>Stats</h1>
+      <h2>Project handoffs</h2>
+      <p>Accounts since handoff tracking began: ${handoffs.saved_users} saved a checkpoint,
+        ${handoffs.resumed} resumed, ${handoffs.repeated} resumed on two or more UTC days.</p>
+      <p>${handoffs.same} resumed in the saving app · ${handoffs.cross} resumed in another app. Accounts can appear in both.</p>
+      ${handoffs.feedback.length ? html`<h3>What people still had to explain</h3><ul>${handoffs.feedback.map(f => html`<li>${f.answer}: ${f.n}</li>`)}</ul>` : ""}
       <div class="stats">
         <div><b>${t.signups}</b><span>signups</span></div>
         <div><b>${t.last7}</b><span>last 7 days</span></div>

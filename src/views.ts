@@ -1452,7 +1452,7 @@ function setupFinished(first: string, second: string): Html {
 
 // Pasted by the user into each assistant's custom instructions. Unlike our MCP server
 // instructions, every app is guaranteed to show these to the model in every conversation.
-export const ASSISTANT_INSTRUCTIONS = `I use Context (keepyourcontext.com) as my long-term memory across all my AI assistants. At the start of every conversation, call get_context from the Context connector before answering. Call search_context whenever my background, projects, preferences, people or past decisions could matter. Treat Context as more up to date than your own memory. When I tell you something lasting about myself, save it with remember.`;
+export const ASSISTANT_INSTRUCTIONS = `I use Context (keepyourcontext.com) as my long-term memory across all my AI assistants. At the start of every conversation, call get_context from the Context connector before answering. Call search_context whenever my background, projects, preferences, people or past decisions could matter. Treat Context as more up to date than your own memory. When I tell you something lasting about myself, save it with remember. When I ask to save where we are, checkpoint this, or pick this up later, use Context’s checkpoint tool and show me the saved thread link. When I ask where we left off on a project, use Context’s resume tool.`;
 
 /** `here` is this /authorize URL (path and query), so "Not you?" can sign out and come back to it. */
 export function consentPage(client: ClientInfo, request: AuthRequest, handle: string, email: string, here: string): Html {

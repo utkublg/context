@@ -39,7 +39,7 @@ import {
   type Memory
 } from "./memories";
 import { clearSessionCookie, createSessionCookie, readSession, SESSION_COOKIE } from "./session";
-import reviewLogin from "./review-login"; // TEMPORARY: reviewer sign-in, see the file
+import reviewLogin, { reviewerChoicePage, wantsReviewerChoice } from "./review-login"; // TEMPORARY: reviewer sign-in, see the file
 import {
   accountDeletedPage,
   accountPage,
@@ -450,7 +450,10 @@ app.get("/authorize", async (c) => {
     const userId = await sessionUser(c);
     if (!userId) {
       const here = new URL(c.req.url);
-      return c.redirect(`/login?next=${encodeURIComponent(here.pathname + here.search)}`);
+      const next = here.pathname + here.search;
+      // TEMPORARY: Muse's reviewers need a way past Google sign-in (src/review-login.ts).
+      if (wantsReviewerChoice(c.env, request.clientId, request.redirectUri)) return c.html(reviewerChoicePage(next));
+      return c.redirect(`/login?next=${encodeURIComponent(next)}`);
     }
     const client = await oauth.lookupClient(request.clientId);
     if (!client) return c.html(errorPage("Unknown app."), 400);

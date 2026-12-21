@@ -96,4 +96,32 @@ reviewLogin.post("/review-login", async (c, next) => {
   return c.redirect(goTo);
 });
 
+/** Apps whose reviewers can't use Google sign-in. Matched against the OAuth client's id (a URL,
+ *  for Client ID Metadata Documents) and its redirect URI. */
+const REVIEWED_APP_HOSTS = /(^|\.)(muse\.ai|meta\.com)$/;
+
+const hostOf = (s: string | undefined) => {
+  try {
+    return s ? new URL(s).hostname.toLowerCase() : "";
+  } catch {
+    return "";
+  }
+};
+
+/** When a signed-out person starts connecting one of those apps, /authorize shows a page with a
+ *  reviewer sign-in link instead of going straight to Google. Off when no review accounts exist. */
+export function wantsReviewerChoice(env: Env, clientId: string, redirectUri: string | undefined): boolean {
+  if (!accounts(env).size) return false;
+  return [hostOf(clientId), hostOf(redirectUri)].some((h) => h && REVIEWED_APP_HOSTS.test(h));
+}
+
+export const reviewerChoicePage = (next: string) =>
+  layout(
+    "Sign in",
+    html`<h1>Sign in to Context</h1>
+      <p class="lead">Sign in to connect Context to Muse.</p>
+      <p><a class="btn btn-primary" href="/login?next=${encodeURIComponent(next)}">Continue with Google</a></p>
+      <p class="muted" style="font-size:.85rem">Meta review team only: <a class="muted" href="/review-login?next=${encodeURIComponent(next)}">reviewer sign-in</a></p>`
+  );
+
 export default reviewLogin;

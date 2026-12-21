@@ -56,6 +56,9 @@ export interface Env {
   TOKEN_ENCRYPTION_KEY?: string;
   /** TEMPORARY: "email:sha256hex,..." accounts for /review-login (src/review-login.ts). Unset = off. */
   REVIEW_LOGINS?: string;
+  /** TEMPORARY: more /review-login accounts in the same format, for Meta's Muse review. Kept apart
+   *  so adding them never overwrites REVIEW_LOGINS, whose value can't be read back. */
+  REVIEW_LOGINS_MUSE?: string;
 }
 
 /** Stored in each OAuth grant and handed to the MCP handler on every request. */

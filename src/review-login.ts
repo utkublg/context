@@ -1,6 +1,6 @@
 // TEMPORARY: email and password sign-in for app-directory reviewers, who can't use Google
 // accounts with 2-step verification. Only the accounts listed in the REVIEW_LOGINS secret can
-// sign in, there's no sign-up or password reset, and nothing links here. Delete the secret to
+// sign in, there's no sign-up or password reset, and nothing links here. Delete the secrets to
 // switch it off; delete this file and its two lines in web.ts once reviews are done.
 import { Hono } from "hono";
 import { html } from "hono/html";
@@ -28,11 +28,11 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** "email:sha256hex,email:sha256hex" → email → hash. Passwords are long and random (see
+/** "email:sha256hex,email:sha256hex" (from REVIEW_LOGINS and REVIEW_LOGINS_MUSE) → email → hash. Passwords are long and random (see
  *  scripts/review-account.mjs), so a plain SHA-256 is enough; no slow hash needed. */
 function accounts(env: Env): Map<string, string> {
   const map = new Map<string, string>();
-  for (const entry of (env.REVIEW_LOGINS ?? "").split(",")) {
+  for (const entry of [env.REVIEW_LOGINS, env.REVIEW_LOGINS_MUSE].filter(Boolean).join(",").split(",")) {
     const i = entry.lastIndexOf(":");
     if (i > 0) map.set(entry.slice(0, i).trim().toLowerCase(), entry.slice(i + 1).trim().toLowerCase());
   }

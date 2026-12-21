@@ -37,6 +37,9 @@ export interface Env {
   OPENAI_APPS_CHALLENGE?: string;
   /** Domain-verification token from Google Connected Console, served at /.well-known/google-connected-apps. */
   GOOGLE_CONNECTED_APPS_CHALLENGE?: string;
+  /** Domain-verification line from Meta's Muse Connector Platform ("muse-challenge=<token>"),
+   *  served at /.well-known/muse-challenge/<token>. */
+  MUSE_CHALLENGE?: string;
   /** Public key line for the official MCP Registry, served at /.well-known/mcp-registry-auth. */
   MCP_REGISTRY_AUTH?: string;
 

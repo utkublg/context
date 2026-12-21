@@ -230,6 +230,13 @@ app.get("/.well-known/openai-apps-challenge", (c, next) =>
 app.get("/.well-known/google-connected-apps", (c, next) =>
   c.env.GOOGLE_CONNECTED_APPS_CHALLENGE ? c.text(c.env.GOOGLE_CONNECTED_APPS_CHALLENGE) : next()
 );
+// Meta's Muse Connector Platform fetches /.well-known/muse-challenge/<token> and expects the line
+// "muse-challenge=<token>" as plain text. Set MUSE_CHALLENGE to that line; other tokens get a 404.
+app.get("/.well-known/muse-challenge/:token", (c, next) =>
+  c.env.MUSE_CHALLENGE && c.env.MUSE_CHALLENGE === `muse-challenge=${c.req.param("token")}`
+    ? c.text(c.env.MUSE_CHALLENGE)
+    : next()
+);
 // The official MCP Registry checks we own the domain (for the name com.keepyourcontext/context)
 // by fetching this public key. Set MCP_REGISTRY_AUTH to the "v=MCPv1; k=ed25519; p=..." line.
 app.get("/.well-known/mcp-registry-auth", (c, next) =>

@@ -721,6 +721,7 @@ export function memoriesPage(
           const from = list.querySelector('.card[data-memory="' + id + '"]');
           if (!from) return;
           const copy = from.cloneNode(true);
+          copy.hidden = false; // the list may be filtered; the screen never is
           copy.querySelectorAll("details").forEach((d) => (d.open = false));
           screenBox.replaceChildren(copy);
           blocks.forEach((b) => (b.dataset.pick === id ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current")));
@@ -745,13 +746,12 @@ export function memoriesPage(
           if (e.target.matches("[data-close]")) e.target.closest("details").open = false;
         });
 
-        // Show one kind of memory: the list is filtered and the other blocks fade.
+        // Show one kind of memory in the list. The blocks up on the card stay as they are.
         let showing = "all";
         function show(kind) {
           showing = kind;
           document.querySelectorAll("[data-show]").forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.show === kind)));
           const matches = (category, guess) => kind === "all" || (kind === "guess" ? guess : category === kind);
-          blocks.forEach((b) => b.classList.toggle("dim", !matches(b.dataset.category, b.classList.contains("guess"))));
           list.querySelectorAll("details.category").forEach((d) => {
             let left = 0;
             d.querySelectorAll(".card").forEach((c) => {
@@ -761,6 +761,8 @@ export function memoriesPage(
             });
             d.closest("section").hidden = !left;
           });
+          // Dealt with the last one of this kind? Go back to the full list, not an empty page.
+          if (kind !== "all" && !list.querySelector("section:not([hidden]) .card:not([hidden])")) show("all");
         }
 
         // Send card actions in the background so the page doesn't reload and lose your scroll position.
@@ -780,6 +782,7 @@ export function memoriesPage(
             const left = section?.querySelectorAll(".card").length;
             if (section && !left) section.remove();
             else if (section) section.querySelector("summary small").textContent = left;
+            if (showing !== "all") show(showing);
             const count = document.getElementById("count");
             count.textContent = Number(count.textContent) - 1;
             if (!block) return;

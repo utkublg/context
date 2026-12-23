@@ -50,7 +50,7 @@ export function toolsIndexPage() {
   return layout(
     "Free AI tools | Context",
     html`<h1>Free tools</h1>
-      <p class="lead">Small tools for getting more out of your AI apps. No sign-up, and nothing you paste leaves your browser.</p>
+      <p class="lead">They do one job each. No sign-up, and nothing you paste leaves your browser.</p>
       <ul class="tool-list">
         ${TOOLS.map((t) => html`<li><a href="${t.path}"><b>${t.name}</b><span>${t.blurb}</span></a></li>`)}
       </ul>`,
@@ -91,7 +91,7 @@ export function contextWindowPage() {
 
       <h2>What happens when the window is full?</h2>
       <p>The app either stops you ("this conversation is too long") or quietly summarizes older messages, which loses details like exact errors and why you made a decision. Before that happens, move to a fresh chat with a handoff note: <a href="/tools/continue-in-new-chat">get the prompt</a>, or read <a href="/guides/context-window-full">context window full: compact, start fresh, or checkpoint</a>.</p>
-      <h2>What's a token?</h2>
+      <h2>What’s a token?</h2>
       <p>Models read text in small pieces called tokens: a short word is one token, a long word two or three. In English a token is about 4 characters, or three quarters of a word. Code, numbers and other languages use more tokens for the same amount of text.</p>
       <h2>Sources</h2>
       <ul class="muted" style="font-size:.9rem">
@@ -99,7 +99,7 @@ export function contextWindowPage() {
           (src) => html`<li><a href="${src}" rel="noopener">${new URL(src).hostname}${new URL(src).pathname.replace(/\/$/, "")}</a>: ${CONTEXT_WINDOWS.filter((m) => m.source === src).map((m) => m.name).join(", ")}</li>`
         )}
       </ul>
-      ${cta("Never re-explain yourself in a new chat.", "Context gives ChatGPT, Claude, Gemini and Grok one memory. Say “checkpoint” when a chat gets long, then “continue” in a fresh chat or another app.")}
+      ${cta("Start a new chat without starting over.", "When a chat gets long, say “checkpoint”. Then say “continue” in a new chat, or in a different AI app. Context remembers where you were.")}
       ${more("/tools/context-window")}`,
     { current: "/tools", meta: { description, path: "/tools/context-window" } }
   );
@@ -143,7 +143,7 @@ export function continueInNewChatPage() {
       <p class="muted" style="margin-top:20px">Works in ChatGPT, Claude, Gemini, Grok, Cursor and any other AI app. Do it before the chat is completely full: once the app has started summarizing older messages, some details are already gone.</p>
       <h2>Why long chats go wrong</h2>
       <p>Every model has a <a href="/tools/context-window">context window</a>: a limit on how much of the chat it can read at once. Near the limit, apps slow down, stop you, or drop older messages, and the assistant starts forgetting what you told it at the start. A short, complete handoff note gives a new chat everything that matters and nothing that doesn't.</p>
-      ${cta("Skip the copying: say “checkpoint”.", "With Context, ask your connected app to save where you are. Your receipt gives you the phrase to use in a fresh chat. You can also open Work and copy an updated project brief into any app. Free.")}
+      ${cta("Skip the copying: say “checkpoint”.", "With Context, your AI saves where you are when you say “checkpoint”. Say “continue” in a new chat, or in another app, and it picks up from there. It’s free.")}
       ${more("/tools/continue-in-new-chat")}`,
     { current: "/tools", meta: { description, path: "/tools/continue-in-new-chat" } }
   );
@@ -191,7 +191,7 @@ export function exportViewerPage() {
       <p>Yes. This page reads the file with your browser's own code and has nothing that uploads it: you can turn off your internet after the page loads and it still works. The code is <a href="https://github.com/utkublg/context/blob/main/public/tools/export-viewer.js">open source</a>.</p>
       <h2>What it shows</h2>
       <p>Your messages and ChatGPT's replies, for the version of each chat you last saw (edited branches are left out). Images show as [image]. Hidden system messages and tool calls are skipped.</p>
-      ${cta("Moving to Claude or Gemini? Take what ChatGPT knows about you.", "Your chats are one thing; what ChatGPT has learned about you is another. Context brings that in with one message, and then ChatGPT, Claude, Gemini and Grok all share it.")}
+      ${cta("Moving to Claude or Gemini? Take what ChatGPT knows about you.", "This export holds your chats. What ChatGPT has learned about you is separate. Copy one message to bring that into Context, and Claude, Gemini and Grok can use it too.")}
       ${more("/tools/chatgpt-export-viewer")}`,
     { current: "/tools", meta: { description, path: "/tools/chatgpt-export-viewer" } }
   );

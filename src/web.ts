@@ -522,16 +522,17 @@ const SETUP_HIDDEN_COOKIE = "__Host-context-setup-hidden";
 app.get("/", async (c) => {
   const userId = await sessionUser(c);
   if (!userId) return c.html(landingPage(site(c), undefined, !!readCookie(c, REF_COOKIE)));
-  const [memories, code, connectedAt, pending, progress] = await Promise.all([
+  const query = (c.req.query("q") ?? "").trim().slice(0, 200);
+  const [memories, code, connectedAt, pending, progress, work] = await Promise.all([
     listActive(c.env.DB, userId),
     referralCode(c.env.DB, userId),
     firstConnectedAt(c.env.DB, userId),
     pendingSuggestions(c.env.DB, userId, "all"),
-    setupProgress(c.env.DB, userId)
+    setupProgress(c.env.DB, userId),
+    query ? [] : listThreads(c.env.DB, userId, "active", 3)
   ]);
   const conflictCount = pending.filter((s) => s.kind === "conflict").length;
   const cleanupCount = pending.length - conflictCount;
-  const query = (c.req.query("q") ?? "").trim().slice(0, 200);
   // Right after their first AI app connects, the invite link shows once at the top (the cookie
   // remembers it was seen); otherwise it's a small card at the bottom.
   const justConnected =
@@ -548,7 +549,7 @@ app.get("/", async (c) => {
       : undefined;
   const finished: [string, string] | undefined =
     done && c.req.query("from") === "setup" ? [progress.apps[0].app, progress.apps[1].app] : undefined;
-  return c.html(memoriesPage(filterMemories(memories, query), { query, total: memories.length, invite, cleanupCount, conflictCount, setup, finished }));
+  return c.html(memoriesPage(filterMemories(memories, query), { query, total: memories.length, invite, cleanupCount, conflictCount, setup, finished, extras: { work, apps: progress.apps } }));
 });
 
 // Private funnel numbers. Anyone not in ADMIN_EMAILS gets the normal 404.

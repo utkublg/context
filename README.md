@@ -18,7 +18,7 @@
 
 <p align="center">
   <a href="https://keepyourcontext.com">
-    <img src="public/og.png" width="100%" alt="Context: stop telling every AI who you are. One memory for ChatGPT, Claude, Gemini and Grok." />
+    <img src="public/og.png" width="100%" alt="Context: one memory for all your AI apps. Tell ChatGPT something once. Claude, Gemini and Grok know it too." />
   </a>
 </p>
 
@@ -89,6 +89,7 @@ Scripts (Pro API key) ──► /api/v1 ──► src/api.ts ──────�
 | `src/export.ts` | JSON and Markdown downloads of all active memories. The Markdown uses the import line format, so it can be re-imported. |
 | `src/referrals.ts` | Invites: `/r/<code>` links, and a month of Pro for both people when the friend approves their first AI app. |
 | `src/funnel.ts` | Funnel tracking for the private `/stats` page: where each user came from, which AI apps they connected and used, and the numbers per source. |
+| `src/card.ts` | The memory card look: pixel icons for each kind of memory and one colour per AI app. |
 | `src/og.ts` | The link-preview card (og:image); `scripts/render-og.sh` renders it to `public/og.png`. |
 | `src/review-login.ts` | TEMPORARY: email and password sign-in at `/review-login` for app-directory reviewers, who can't use Google accounts with 2-step verification. Off unless the `REVIEW_LOGINS` secret is set; removed once the directory reviews are done. |
 | `scripts/grant-pro.mjs` | `npm run grant-pro`: give an account Pro by hand, e.g. yourself on your own copy. |

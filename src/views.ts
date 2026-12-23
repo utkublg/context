@@ -6,6 +6,7 @@ import { CATEGORIES, CATEGORY_LABELS, MAX_ACTIVE, MAX_TOTAL_ROWS, type HistoryEn
 import { PRO_PRICE_LABEL } from "./stripe";
 import { MAX_REFERRAL_REWARDS, type ReferralStats } from "./referrals";
 import { crab, crabMark, type Mood } from "./crab";
+import { CATEGORY_ICON, pixel, tone, type PixelIcon } from "./card";
 import { articlePath, type Article } from "./content";
 import type { ActiveUsers, SetupProgress, SourceStats } from "./funnel";
 import type { PageStats } from "./pages";
@@ -36,7 +37,9 @@ export interface Site {
   source?: string;
 }
 
-export const Crab = (mood: Mood, label = "") => raw(crab(mood, label));
+/** The crab on its own little dark screen, for light pages: it is drawn in cream lines. On grape or
+ *  dark sections use `raw(crab(...))` without the screen. */
+export const Crab = (mood: Mood, label = "") => raw(`<span class="crab-tile">${crab(mood, label)}</span>`);
 const MAX = MAX_ACTIVE.toLocaleString("en");
 
 interface PageOpts {
@@ -105,20 +108,20 @@ ${opts.meta
 <meta property="og:image" content="${SITE_URL}/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The Context hermit crab next to the words: Stop telling every AI who you are.">
+<meta property="og:image:alt" content="The Context hermit crab next to the words: One memory for all your AI apps.">
 <meta name="twitter:card" content="summary_large_image">
 ${opts.meta.jsonLd ? jsonLd(opts.meta.jsonLd) : ""}`
   : ""}
-<meta name="theme-color" content="#131210">
+<meta name="theme-color" content="#4a2f8f">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="preload" href="/fonts/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/unbounded-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="stylesheet" href="/site.css">
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
-<header class="nav${opts.signedIn ? " signed-in" : ""}"><div class="wrap">
+<header class="nav${opts.signedIn ? " signed-in" : ""} on-dark"><div class="wrap">
   <a class="brand" href="/">${raw(crabMark())}Context</a>
   ${opts.signedIn
     ? html`<button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><span></span></button>`
@@ -161,192 +164,196 @@ export function layout(title: string, body: Html, opts: PageOpts = {}): Html {
 
 // --- Landing --------------------------------------------------------------------
 
-const ICONS: Record<string, string> = {
-  lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
-  key: '<circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3M21 12v2"/>',
-  box: '<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>',
-  bin: '<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/>',
-  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
-  spark: '<path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/>',
-  swap: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>'
-};
-const icon = (name: string) =>
-  raw(`<svg viewBox="0 0 24 24" fill="none" stroke="#f5b544" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`);
+/** Four AI apps get the same question. With the card in, they know the person; without it, they don't. */
+const DEMO: { app: string; without: string; with: string; on?: boolean }[] = [
+  {
+    app: "ChatGPT",
+    without: "Do you eat meat? Any allergies? How many are you cooking for?",
+    with: "Mushroom risotto. No meat, and plenty of carbs for Saturday’s long run."
+  },
+  {
+    app: "Claude",
+    without: "Happy to help! What do you like, and is there anything you don’t eat?",
+    with: "Chickpea stew. It’s meat-free, and it will set you up for Saturday’s run.",
+    on: true
+  },
+  {
+    app: "Gemini",
+    without: "Tell me about your diet and your goals first.",
+    with: "Veggie ramen, ready in 20 minutes. Have seconds. You run on Saturday."
+  },
+  { app: "Grok", without: "Steak. Medium rare.", with: "Lentil pasta. No meat, and the carbs will help on Saturday." }
+];
+
+/** Work saved in one app and picked up in another. */
+const SAVED_WORK = [
+  { name: "Kitchen rebuild", by: "Saved by ChatGPT on Monday", next: "Claude picks it up: “Marble is out and you have two quotes. Shall we compare the worktops?”" },
+  { name: "Race training", by: "Saved by Claude on Tuesday", next: "ChatGPT picks it up: “You’ve done your long run. Want to swap Thursday’s run for a swim?”" },
+  { name: "Learning Portuguese", by: "Saved by Gemini yesterday", next: "Grok picks it up: “You’ve nearly got the past tense. Let’s practise ordering at the bakery.”" }
+];
+
+const CARD_FACE: [PixelIcon, string][] = [
+  ["leaf", "ChatGPT"], ["shoe", "Grok"], ["house", "Gemini"], ["person", "Claude"], ["talk", "ChatGPT"], ["pan", "Grok"],
+  ["bolt", "Claude"], ["flag", "Gemini"], ["heart", "ChatGPT"], ["plane", "Claude"], ["clock", "Grok"], ["star", "Gemini"]
+];
+
+const REMEMBERS: [PixelIcon, string, string][] = [
+  ["leaf", "What you like", "You don’t eat meat. You want the short answer first."],
+  ["shoe", "What you’re working towards", "You’re running a half marathon in April."],
+  ["person", "Who matters to you", "Your sister Defne lives in Izmir and visits most winters."],
+  ["pan", "What you’ve decided", "No marble in the new kitchen. It stains."]
+];
 
 export function landingPage(site: Site, error?: string, invited = false): Html {
   return shell(
     "Context: one memory for all your AI apps",
-    html`<main>
-  <div class="wrap">
-    <div class="hero">
+    html`<main class="landing">
+  <section class="hero grape on-dark">
+    <div class="wrap hero-top">
+      <h1>One memory for all your AI apps.</h1>
       <div>
-        <h1>Stop repeating yourself to <em>every AI<svg viewBox="0 0 300 20" preserveAspectRatio="none" aria-hidden="true"><path d="M4 14 C 70 4, 150 4, 296 10" fill="none" stroke="#f5b544" stroke-width="5" stroke-linecap="round"/></svg></em>.</h1>
-        <p class="lede">Context gives <strong>ChatGPT, Claude, Gemini and Grok</strong> one shared memory. Tell one of them something once, and they all know it.</p>
-        ${error ? html`<p class="warn" style="margin-top:20px">${error}</p>` : ""}
-        ${invited
-          ? html`<p class="invited">${raw("🎁")}<span>A friend invited you! Join and add an AI app, and you <b>both get a month of Pro free</b>.</span></p>`
-          : ""}
+        ${error ? html`<p class="warn">${error}</p>` : ""}
+        ${invited ? html`<p class="invited">A friend invited you. Join and connect an AI app, and you <b>both get a month of Pro free</b>.</p>` : ""}
+        <p class="lead">Tell ChatGPT something once, and Claude, Gemini and Grok know it too. You stop repeating yourself, and you can switch apps without starting over.</p>
         <div class="hero-cta">
           <a class="btn btn-primary" href="/login">Get started free</a>
-          <a class="btn btn-ghost" href="#how">See how it works</a>
-          <small>Free. Sign in with Google, no card.</small>
+          <small>Sign in with Google. No card.</small>
         </div>
-      </div>
-      <div class="hero-art">
-        ${Crab("waving", "A hermit crab waving hello, its shell glowing")}
       </div>
     </div>
-    <ul class="wins" aria-label="What you get">
-      <li>${icon("clock")}<div><b>Save time</b><span>No more pasting the same background into every new chat.</span></div></li>
-      <li>${icon("spark")}<div><b>Better answers, no effort</b><span>Every AI already knows your work, goals and preferences.</span></div></li>
-      <li>${icon("swap")}<div><b>Never locked in</b><span>Switch to the best or cheapest AI any time. Your memory comes too.</span></div></li>
-    </ul>
-  </div>
+    <div class="demo">
+      <div class="wrap">
+        <p class="demo-intro">Ask four AI apps what to cook tonight. Then plug in your memory card.</p>
+        <div class="sets" id="sets">
+          ${DEMO.map(
+            (d) => html`<button type="button" class="set ${tone(d.app)}" aria-pressed="${d.on ? "true" : "false"}">
+            <span class="case">
+              <span class="glass"><span class="ask">What should I cook tonight?</span><span class="answer on">${d.with}</span><span class="answer off">${d.without}</span></span>
+              <span class="label">${d.app}<span class="led" aria-hidden="true"></span></span>
+              <span class="slot"></span>
+            </span>
+            <span class="port"><span class="plug on"><span>${raw(crab("happy"))}</span></span><span class="plug-in off"><span>Plug in the card</span></span></span>
+          </button>`
+          )}
+        </div>
+        <p class="demo-foot">Connect every AI app you use. They all read the same memory.<span>The answers are examples.</span></p>
+      </div>
+    </div>
+  </section>
 
-  <section class="band" id="how">
+  <section class="shade">
     <div class="wrap">
-      <div class="section-head">
-        <h2>Tell ChatGPT on Tuesday. Claude knows on Friday.</h2>
-      </div>
-      <div class="relay" id="relay">
-        <div class="chat">
-          <div class="chat-head"><b>ChatGPT</b><span>Tuesday</span></div>
-          <p class="msg you" data-step="1">I stopped eating meat. And I'm training for a big race in April!</p>
-          <p class="msg ai" data-step="2">Good luck with the race! I'll remember that.</p>
-          <span class="chip" data-step="3">Saved to Context</span>
-        </div>
-        <div class="ctx" aria-label="Your Context">
-          <span class="ctx-title">Your Context</span>
-          <div class="mem" data-step="4">
-            <div>Doesn't eat meat. Training for a race in April.</div>
-            <div class="meta"><span class="tag said">you said</span>from ChatGPT</div>
-          </div>
-          ${Crab("happy")}
-          <div class="arrows"><span>← saved</span><span>used →</span></div>
-        </div>
-        <div class="chat">
-          <div class="chat-head"><b>Claude</b><span>Friday</span></div>
-          <p class="msg you" data-step="5">Plan my dinners for next week.</p>
-          <span class="chip" data-step="6">Checked Context</span>
-          <p class="msg ai" data-step="7">Here are 7 dinners with <mark>no meat</mark>, made for your <mark>race training</mark>: pasta before your long run, tofu stir-fry after it, and lighter meals on rest days.</p>
-        </div>
-      </div>
-      <div class="relay-foot">
-        <p class="hand">no more "like I said before…"</p>
-        <button class="replay" id="replay" type="button">Play again</button>
-      </div>
-      <ol class="start" aria-label="How to start">
-        <li><b>Sign in with Google</b><span>Free, no card.</span></li>
-        <li><b>Add Context to your AI apps</b><span>We show you each step.</span></li>
-        <li><b>Chat as usual</b><span>They save what matters and use it.</span></li>
+      <h2>Stop telling every AI the same things.</h2>
+      <ul class="steps3">
+        <li><h3>Save time</h3><p>Your AI already has the background, so it can skip the questions and get to the answer.</p></li>
+        <li><h3>Save effort</h3><p>No more pasting the same paragraph about yourself into every new chat.</p></li>
+        <li><h3>Save yourself the frustration</h3><p>You said on Monday that you don’t eat meat. You shouldn’t get a steak recipe on Tuesday.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>Set it up once.<br>It takes a few minutes.</h2>
+      <ol class="path">
+        <li><span class="n" aria-hidden="true">1</span><div><h3>Sign in with Google</h3><p>It’s free, and we don’t ask for a card.</p></div></li>
+        <li><span class="n" aria-hidden="true">2</span><div><h3>Connect your AI apps</h3><p>We show you what to click in each one.</p></div></li>
+        <li><span class="n" aria-hidden="true">3</span><div><h3>Chat as you always do</h3><p>Your apps save what matters, and check it before they answer.</p></div></li>
       </ol>
     </div>
   </section>
 
-  <section class="band">
-    <div class="wrap">
-      <div class="section-head"><h2>You can see and fix everything.</h2></div>
-      <div class="duo">
-        <div class="card">
-          <h3>See what AI guessed about you</h3>
-          <p>Each memory shows if you said it or an AI guessed it. Confirm or fix it.</p>
-          <div class="memcard focus">
-            <div>Maybe a morning person. Often asks for early plans.</div>
-            <div class="meta"><span class="tag assumed">AI guessed</span><span>Saved by ChatGPT</span></div>
-            <div class="acts"><span>Confirm</span><span>Edit</span><span>Forget</span></div>
-          </div>
-          <p class="try-link"><a href="/what-ai-knows">Try it now, no sign-up →</a></p>
+  <section class="shade">
+    <div class="wrap split">
+      <div class="bigcard">
+        <div class="face">
+          ${raw(crab("happy", "The Context hermit crab"))}
+          <div class="blocks" aria-hidden="true">${CARD_FACE.map(([name, app]) => html`<span class="block ${tone(app)}">${raw(pixel(name))}</span>`)}</div>
         </div>
-        <div class="card">
-          <h3>Bring your old memory in</h3>
-          <p>Copy one message into ChatGPT or Claude, paste its answer here. About 30 seconds.</p>
-          <div class="memcard">Likes metric units</div>
-          <div class="memcard">Sister Defne lives in Izmir</div>
-          <div class="progress"><span>Brought in <b>214</b> memories</span><span class="muted">3 repeats joined</span></div>
-          <div class="bar"><span></span></div>
-        </div>
+        <p>Context memory card</p>
       </div>
-    </div>
-  </section>
-
-  <section class="band" id="work">
-    <div class="wrap">
-      <div class="section-head"><h2>Start in one app. Finish in another.</h2></div>
-      <div class="duo">
-        <div class="card">
-          <h3>Say “checkpoint” when you stop</h3>
-          <p>Your AI saves where the work stands: what's done, what you decided and why, and what's next.</p>
-          <div class="memcard">
-            <div><b>Grok import</b>: parser works, testing a real export next.</div>
-            <div class="meta"><span class="tag said">Active</span><span>Saved by Claude Code, on your laptop</span></div>
-          </div>
-        </div>
-        <div class="card">
-          <h3>Say “continue” anywhere else</h3>
-          <p>Any of your AI apps picks it up, on any device, without you explaining it again.</p>
-          <div class="memcard">
-            <div>Picking up where Claude Code left off: next is testing with a real export.</div>
-            <div class="meta"><span>ChatGPT, on your phone</span></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="band">
-    <div class="wrap">
-      <div class="own">
-        <div class="copy">
-          <h2>It's your memory. Not ours.</h2>
-          <p>We keep it safe and share it only with the AI apps you pick.</p>
-          ${site.source ? html`<p>Don't take our word for it: <a href="${site.source}">Context is open source</a>, so you can read exactly what happens to your memories.</p>` : ""}
-        </div>
-        <ul>
-          <li>${icon("lock")}<div><b>We never sell it</b><span>No ads, and never used to train AI.</span></div></li>
-          <li>${icon("key")}<div><b>You choose who gets in</b><span>No AI app can see it until you say yes.</span></div></li>
-          <li>${icon("box")}<div><b>Take it with you</b><span>Download a copy any time.</span></div></li>
-          <li>${icon("bin")}<div><b>Gone means gone</b><span>Delete one memory, or everything.</span></div></li>
+      <div>
+        <h2>It remembers what you’re tired of repeating.</h2>
+        <ul class="kinds">
+          ${REMEMBERS.map(([name, title, example]) => html`<li><span class="icon">${raw(pixel(name))}</span><div><h3>${title}</h3><p>${example}</p></div></li>`)}
         </ul>
       </div>
     </div>
   </section>
 
-  <section class="band" id="pricing">
+  <section class="deep on-dark">
     <div class="wrap">
-      <div class="section-head"><h2>Free for most people. Pro if you want more.</h2></div>
-      <div class="toggle" role="group" aria-label="How often you pay">
-        <button type="button" id="bill-month" aria-pressed="true">Monthly</button>
-        <button type="button" id="bill-year" aria-pressed="false">Yearly <span class="save">save 20%</span></button>
+      <div class="deep-head">
+        <h2>When a better AI comes out, switch that day.</h2>
+        <p class="lead">Your memory isn’t locked inside ChatGPT or Claude. Try the new one today. If you don’t like it, go back tomorrow. You lose nothing either way.</p>
       </div>
+      <ul class="steps3">
+        <li><h3>A new model in an app you use</h3><p>There’s nothing to do. Your memory is already there.</p></li>
+        <li><h3>A brand-new app</h3><p>Connect Context to it once. We show you how.</p></li>
+        <li class="hit"><h3>Then ask it anything</h3><p>It already knows about the kitchen, the race and what you don’t eat.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="work">
+    <div class="wrap split">
+      <div>
+        <h2>Start in one app.<br>Finish in another.</h2>
+        <p class="lead">Say “checkpoint” and your AI saves what’s done, what you decided and what’s next. Open any other connected app, say “continue”, and it picks up from there.</p>
+      </div>
+      <div class="loader on-dark" id="loader">
+        <p class="t">Saved work</p>
+        ${SAVED_WORK.map((w, i) => html`<button type="button" aria-pressed="${i ? "false" : "true"}" data-next="${w.next}"><span>${w.name}</span><small>${w.by}</small></button>`)}
+        <p class="out" aria-live="polite">${SAVED_WORK[0].next}</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="shade" id="yours">
+    <div class="wrap">
+      <h2>It’s your memory.<br>Read it, fix it or delete it.</h2>
+      <ul class="owns">
+        <li><h3>Fix what’s wrong</h3><p>Every memory shows which app saved it, and whether you said it or the AI guessed.</p></li>
+        <li><h3>Choose who reads it</h3><p>No AI app sees your memories until you say yes.</p></li>
+        <li><h3>Take it with you</h3><p>Download everything any time. Delete one memory, or all of them.</p></li>
+        <li><h3>We never sell it</h3><p>No ads, and we never use it to train AI.${site.source ? html` Don’t take our word for it: <a href="${site.source}">read the code</a>.` : ""}</p></li>
+      </ul>
+      <p class="try-link"><a href="/what-ai-knows">See what your AI already thinks about you.</a> It’s free, and you don’t need an account.</p>
+    </div>
+  </section>
+
+  <section id="pricing">
+    <div class="wrap">
+      <h2>Free for most people.<br>$5 a month if you want more.</h2>
       <div class="plans">
         <div class="plan">
           <h3>Free</h3>
-          <div class="price">$0 <small>forever</small></div>
+          <p class="price">$0 <small>for as long as you like</small></p>
           <ul>
-            <li>No limit on memories</li>
-            <li>Works with all your AI apps</li>
-            <li>Resume work in a fresh chat or copy a project brief</li>
-            <li>See, fix and confirm what AI saved</li>
-            <li>Bring in, search and download</li>
-            <li class="off">Changes can't be undone</li>
+            <li>Works with every AI app you connect</li>
+            <li>No limit on memories for normal use</li>
+            <li>Save work in one app and finish it in another</li>
+            <li>See, fix and delete anything your AI saved</li>
+            <li>Bring in old memories, search them and download them</li>
+            <li>Changes are final. There’s no undo.</li>
           </ul>
-          <a class="btn btn-ghost" href="/login">Start free</a>
+          <a class="btn btn-primary" href="/login">Start free</a>
         </div>
         <div class="plan pro">
-          <h3>Pro <span class="hand" style="font-size:1.2rem">for power users</span></h3>
-          <div class="price"><span id="price">$5</span> <small id="per">a month</small></div>
+          <h3>Pro</h3>
+          <p class="price">$5 <small>a month, or $48 a year</small></p>
           <ul>
             <li>Everything in Free</li>
-            <li>Review changes to pinned project decisions</li>
-            <li>Undo any change, get back anything deleted</li>
-            <li>Search memories and work by meaning</li>
-            <li>AI summaries and a weekly digest of your work</li>
-            <li>Weekly cleanup of repeats and old facts</li>
+            <li>Undo any change and get back anything you deleted</li>
+            <li>Search by meaning: “dinner ideas” finds “doesn’t eat meat”</li>
+            <li>A summary of your week’s work, every Monday</li>
+            <li>A weekly check for repeats and out-of-date facts</li>
+            <li>Approve changes to a project’s key facts</li>
             <li>Daily backups to your Google Drive</li>
-            <li>API keys for scripts and AI tools</li>
+            <li>API keys for your own scripts and tools</li>
           </ul>
-          <a class="btn btn-primary" href="/login?next=/account">Get Pro</a>
-          <p class="gift">Or get it free: <a href="/invite">invite a friend</a></p>
+          <a class="btn btn-ink" href="/login?next=/account">Get Pro</a>
+          <p class="gift">Or get a month free: <a href="/invite">invite a friend</a>.</p>
         </div>
       </div>
       <p class="fine">Prices include tax. Cancel any time and keep your memories. For personal use, up to ${MAX} memories.</p>
@@ -354,79 +361,62 @@ export function landingPage(site: Site, error?: string, invited = false): Html {
     </div>
   </section>
 
-  <section class="band">
+  <section class="questions">
     <div class="wrap">
-      <div class="section-head"><h2>Questions</h2></div>
+      <h2>Questions people ask</h2>
       <div class="faq">
         <details><summary>Which AI apps work with Context?</summary>
-          <p>ChatGPT, Claude, Gemini and Grok, and coding tools like Claude Code, Cursor and Codex. Some of them only allow it on their paid plans.</p></details>
+          <p>ChatGPT, Claude, Gemini and Grok, plus coding tools like Claude Code, Cursor and Codex. Some of them only let you connect Context on a paid plan.</p></details>
         <details><summary>How do I set it up?</summary>
-          <p>Sign in with Google, then add Context to each AI app. It takes a few minutes, and we show you each step.</p></details>
+          <p>Sign in with Google, then connect each AI app you use. We show you every step. It takes a few minutes.</p></details>
         <details><summary>Who can see my memories?</summary>
-          <p>Only you, and the AI apps you said yes to.</p></details>
+          <p>You, and the AI apps you say yes to.</p></details>
         ${site.source
           ? html`<details><summary>Is Context open source?</summary>
-              <p>Yes. <a href="${site.source}">The code is on GitHub</a>, so you can check how your memories are handled, and <a href="/version">/version</a> shows which version is running now. You can also run your own copy for yourself.</p></details>`
+              <p>Yes. <a href="${site.source}">The code is on GitHub</a>, so you can check what happens to your memories. <a href="/version">This page</a> shows which version is running now. You can also run your own copy for yourself.</p></details>`
           : ""}
         <details><summary>Can I start something in one AI app and finish it in another?</summary>
-          <p>Yes. Say “checkpoint” and your AI saves where the work stands. Later, ask any of your other AI apps to “continue” it, on any device. This is free.</p></details>
+          <p>Yes, and it’s free. Say “checkpoint” and your AI saves where the work stands. Later, ask any connected app to “continue” it, on any device.</p></details>
         <details><summary>Is it really free?</summary>
-          <p>Yes. Free has no limit for normal use. Pro adds undo, search by meaning, AI summaries and a weekly digest of your work, weekly cleanup, Drive backups and API keys.</p></details>
+          <p>Yes. Most people never need to pay. Pro is for people who want undo, search by meaning, summaries of their work, a weekly tidy-up, Google Drive backups and API keys.</p></details>
         <details><summary>How do invites work?</summary>
-          <p>Share your link. When a friend joins and adds their first AI app, you both get a month of Pro free.</p></details>
-        <details><summary>What if I stop paying for Pro?</summary>
-          <p>You keep all your memories and work. Old versions go after 30 days, each piece of work keeps its newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints (older ones are folded into its summary), backups, cleanup and work summaries stop, and API keys stop working.</p></details>
+          <p>Send a friend your link. When they join and connect their first AI app, you both get a month of Pro free.</p></details>
+        <details><summary>What happens if I stop paying for Pro?</summary>
+          <p>You keep all your memories and all your work. Old versions are deleted after 30 days. Each piece of work keeps its newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints, with the older ones folded into its summary. Backups, the weekly tidy-up, work summaries and API keys stop.</p></details>
       </div>
     </div>
   </section>
 
-  <section class="band">
+  <section class="grape on-dark last">
     <div class="wrap">
-      <div class="final">
-        ${Crab("waving")}
-        <div>
-          <h2>Tell your AI who you are. One last time.</h2>
-          <p>Set it up once. Every AI knows you from day one.</p>
-          <div class="hero-cta">
-            <a class="btn btn-primary" href="/login">Get started free</a>
-            <small>By signing in you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</small>
-          </div>
+      <div>
+        <h2>ChatGPT already knows you.<br>Bring that with you.</h2>
+        <p class="lead">Copy one message into ChatGPT or Claude and paste the answer into Context. It takes about 30 seconds.</p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="/login">Get started free</a>
+          <small>By signing in you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</small>
         </div>
       </div>
+      <div class="art">${raw(crab("waving", "A hermit crab waving"))}</div>
     </div>
   </section>
 </main>
 <script>
-  // The relay demo is fully visible at rest; playing hides the steps and shows them in order.
-  const relay = document.getElementById("relay");
-  const steps = [...relay.querySelectorAll("[data-step]")].sort((a, b) => a.dataset.step - b.dataset.step);
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let timers = [];
-  function play() {
-    if (reduced) return;
-    timers.forEach(clearTimeout);
-    steps.forEach((s) => s.classList.remove("on"));
-    relay.classList.add("playing");
-    timers = [300, 1200, 2000, 2600, 3800, 4600, 5300].map((d, i) => setTimeout(() => steps[i].classList.add("on"), d));
-    timers.push(setTimeout(() => relay.classList.remove("playing"), 6200));
-  }
-  document.getElementById("replay").addEventListener("click", play);
-  if ("IntersectionObserver" in window) {
-    const seen = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting) { seen.disconnect(); play(); }
-    }, { threshold: 0.45 });
-    seen.observe(relay);
-  }
-  // Monthly or yearly Pro price.
-  const month = document.getElementById("bill-month"), year = document.getElementById("bill-year");
-  function setBilling(yearly) {
-    month.setAttribute("aria-pressed", String(!yearly));
-    year.setAttribute("aria-pressed", String(yearly));
-    document.getElementById("price").textContent = yearly ? "$48" : "$5";
-    document.getElementById("per").textContent = yearly ? "a year ($4 a month)" : "a month";
-  }
-  month.addEventListener("click", () => setBilling(false));
-  year.addEventListener("click", () => setBilling(true));
+  // Each AI app takes its own memory card, so any number of them can be plugged in at once.
+  document.getElementById("sets").addEventListener("click", (e) => {
+    const set = e.target.closest(".set");
+    if (!set) return;
+    set.setAttribute("aria-pressed", String(set.getAttribute("aria-pressed") !== "true"));
+    set.classList.add("moved");
+  });
+  // Pick a piece of saved work to see another app carry on with it.
+  const loader = document.getElementById("loader");
+  loader.addEventListener("click", (e) => {
+    const save = e.target.closest("button");
+    if (!save) return;
+    loader.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === save)));
+    loader.querySelector(".out").textContent = save.dataset.next;
+  });
 </script>`,
     { landing: true, meta: { description: DEFAULT_DESCRIPTION, path: "/" } }
   );
@@ -436,11 +426,11 @@ export function landingPage(site: Site, error?: string, invited = false): Html {
 // we store memories, the sign-in email and which apps you allowed; export and account
 // deletion (which also cuts off every app) are on the Account page.
 function trustBox(source?: string): Html {
-  return html`<div class="trust" aria-label="Your data, in plain words">
+  return html`<div class="trust" aria-label="What happens to your data">
     <div><b>What we store</b><span>The memories you and your AI apps save, the email you sign in with, and which AI apps you allowed.</span></div>
-    <div><b>Who can read it</b><span>Only you, and the AI apps you say yes to. We don't sell it or use it to train AI.</span></div>
-    <div><b>How to leave</b><span>Download all your memories any time. Delete your account and everything goes, and your AI apps lose access.</span></div>
-    <div><b>Your Google account</b><span>You sign in with Google, and Context only receives your email address. On Pro, you can also let it save backups to your Google Drive, where it can only see the files it creates.</span></div>
+    <div><b>Who can read it</b><span>You, and the AI apps you say yes to. We never sell it or use it to train AI.</span></div>
+    <div><b>How to leave</b><span>Download your memories, then delete your account. Everything goes, and your AI apps lose access.</span></div>
+    <div><b>Your Google account</b><span>Google confirms it’s you and gives us your email address. On Pro you can also turn on backups to your Google Drive, where Context can only see the files it made.</span></div>
     <p class="trust-more"><a href="/privacy#google">Read the privacy policy</a>${source ? html` · <a href="${source}">Read the code</a>` : ""}</p>
   </div>`;
 }
@@ -455,7 +445,7 @@ export function whatAiKnowsPage(prompt: string): Html {
         ${Crab("curious", "A curious hermit crab")}
         <div>
           <h1>What does your AI think about you?</h1>
-          <p class="lead">Your AI has been taking notes. Ask it to show you. Some of it is right. Some of it is a guess.</p>
+          <p class="lead">It has been taking notes. Ask to see them. Some will be right. Some will be guesses.</p>
         </div>
       </div>
       <ol class="steps" style="margin-top:28px">
@@ -469,18 +459,18 @@ export function whatAiKnowsPage(prompt: string): Html {
           <p>Read what it thinks it knows. Lines marked <span class="tag said">said</span> are things you told it. Lines marked <span class="tag assumed">inferred</span> are things it only guessed.</p>
         </div></li>
       </ol>
-      <div class="panel wak-example" aria-label="An example answer">
-        <div class="memcard"><div>Lives in Leeds and works in marketing.</div><div class="meta"><span class="tag said">you said</span></div></div>
-        <div class="memcard"><div>Likes short answers. Hates bullet points.</div><div class="meta"><span class="tag said">you said</span></div></div>
-        <div class="memcard focus"><div>Probably a night owl. Often asks for help after midnight.</div><div class="meta"><span class="tag assumed">AI guessed</span></div></div>
-        <div class="memcard focus"><div>Seems to be planning a wedding.</div><div class="meta"><span class="tag assumed">AI guessed</span></div></div>
+      <div class="examples" role="group" aria-label="An example answer">
+        <div class="card"><div>Lives in Leeds and works in marketing.</div><div class="meta"><span class="tag said">you said</span></div></div>
+        <div class="card"><div>Likes short answers. Hates bullet points.</div><div class="meta"><span class="tag said">you said</span></div></div>
+        <div class="card"><div>Probably a night owl. Often asks for help after midnight.</div><div class="meta"><span class="tag assumed">AI guessed</span></div></div>
+        <div class="card"><div>Seems to be planning a wedding.</div><div class="meta"><span class="tag assumed">AI guessed</span></div></div>
       </div>
-      <p class="hand wak-shot">Screenshot it. Send it to a friend. Ask them what it got wrong.</p>
+      <p class="hand wak-shot">Send a screenshot to a friend and ask what it got wrong.</p>
       <div class="final wak-cta">
         ${Crab("happy")}
         <div>
-          <h2>Keep it, fix what's wrong, and take it to every AI.</h2>
-          <p>Paste the answer into Context. Fix the bad guesses. Then ChatGPT, Claude, Gemini and Grok all know the real you.</p>
+          <h2>Fix what it got wrong. Then give it to every AI you use.</h2>
+          <p>Paste the answer into Context and correct the bad guesses. ChatGPT, Claude, Gemini and Grok can all use the corrected version.</p>
           <div class="hero-cta">
             <a class="btn btn-primary" href="/login">Get started</a>
             <small>Free. Sign in with Google.</small>
@@ -494,8 +484,8 @@ export function whatAiKnowsPage(prompt: string): Html {
 // --- Guides and blog -----------------------------------------------------------------
 
 const KIND = {
-  guide: { path: "/guides", name: "Guides", lead: "Short, plain how-tos for getting more out of your AI apps." },
-  post: { path: "/blog", name: "Blog", lead: "News and thoughts from the Context team." }
+  guide: { path: "/guides", name: "Guides", lead: "Short how-tos for getting more out of your AI apps." },
+  post: { path: "/blog", name: "Blog", lead: "What we’re building, and what we’ve learned." }
 } as const;
 
 const isoDay = (day: string) => formatDate(`${day}T00:00:00Z`);
@@ -564,18 +554,85 @@ export function articlePage(a: Article): Html {
 
 // --- Memories -------------------------------------------------------------------
 
+/** What the home page shows next to the memories: work in progress and connected apps. */
+export interface HomeExtras {
+  work: ThreadSummary[];
+  apps: SetupProgress["apps"];
+}
+
+/** The card shows this many blocks at most; the list under it always has every memory. */
+const MAX_BLOCKS = 36;
+
+const listNames = (names: string[]) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
+
+/** The amber card: one block per memory, coloured by the app that saved it. Without JavaScript a
+ *  block jumps to its memory in the list; with it, the memory opens on the screen. */
+function memoryBlocks(memories: Memory[], shown: Memory[], selected: Memory): Html {
+  const more = memories.length - shown.length;
+  const free = Math.max(18, Math.ceil((shown.length + (more ? 1 : 0)) / 6) * 6) - shown.length - (more ? 1 : 0);
+  const sources = [...new Map(shown.map((m) => [tone(m.source), tone(m.source) === "tone-other" ? "Other" : m.source])).entries()];
+  return html`<section class="memcard" aria-label="Your memory card">
+    <div class="blocks" id="blocks">
+      ${shown.map(
+        (m) => html`<a class="block ${tone(m.source)}${m.explicit ? "" : " guess"}" href="#m-${m.id}" data-pick="${m.id}" data-category="${m.category}" aria-label="${m.content}"${m.id === selected.id ? raw(' aria-current="true"') : ""}>${raw(pixel(CATEGORY_ICON[m.category]))}</a>`
+      )}${more ? html`<a class="block more" href="#list" aria-label="See ${more} more in the list">+${more}</a>` : ""}${Array.from({ length: free }, () => html`<span class="block free" aria-hidden="true"></span>`)}
+    </div>
+    <ul class="legend" aria-label="What the colours mean">
+      ${sources.map(([t, name]) => html`<li class="${t}"><i></i>${name}</li>`)}
+      ${shown.some((m) => !m.explicit) ? html`<li><i class="q" aria-hidden="true">?</i>AI guessed</li>` : ""}
+    </ul>
+  </section>`;
+}
+
+/** The screen beside the card: the picked memory, large, with the same actions as in the list. */
+function memoryScreen(shown: Memory[], selected: Memory): Html {
+  return html`<section class="monitor on-dark" id="screen" aria-label="Open memory">
+    <div class="glass">
+      <span class="mood guessing">${raw(crab("curious"))}</span><span class="mood sure">${raw(crab("happy"))}</span>
+      <div id="screen-memory" aria-live="polite" style="display:contents">${memoryCard(selected)}</div>
+      <div class="pager"><button type="button" data-step="-1">Previous</button><span id="screen-at">${shown.indexOf(selected) + 1} of ${shown.length}</span><button type="button" data-step="1">Next</button></div>
+    </div>
+  </section>`;
+}
+
+function savedWork(work: ThreadSummary[]): Html {
+  return html`<section aria-labelledby="saved-work">
+    <h2 id="saved-work">Saved work</h2>
+    ${work.length
+      ? html`<ul class="saves">${work.map(
+          (t) => html`<li><div><b><a href="/work/${t.id}">${t.title}</a></b>
+            ${t.last_body?.next_steps?.[0] ? html`<span>Next: ${t.last_body.next_steps[0]}</span>` : ""}
+            <span class="muted">${t.last_source ? `Saved by ${t.last_source}, ` : ""}${formatDate(t.updated_at)}</span></div>
+            <span class="vh" id="continue-${t.id}">Use Context to continue ${t.title}</span>
+            <button class="btn btn-ghost btn-small" type="button" data-copy="continue-${t.id}" aria-label="Copy the line that continues ${t.title}">Copy “continue”</button></li>`
+        )}</ul>
+        <p>Paste the line into any connected app and it picks up from there. <a href="/work">See all your work</a></p>`
+      : html`<p style="margin-top:14px">Nothing saved yet. When you stop in the middle of something, say “checkpoint” in any connected app. Then say “continue” in another.</p>`}
+  </section>`;
+}
+
+function connectedApps(apps: HomeExtras["apps"]): Html {
+  return html`<section aria-labelledby="connected-apps">
+    <h2 id="connected-apps">Connected apps</h2>
+    ${apps.length
+      ? html`<ul class="plugged">${apps.map((a) => html`<li class="${tone(a.app)}"><b>${a.app}</b><span>${a.used ? "Using your memory" : "Connected, not used yet"}</span></li>`)}</ul>`
+      : html`<p style="margin:14px 0 18px">No apps yet. Connect one and it can read these memories and add new ones.</p>`}
+    <a class="btn btn-ghost btn-small" href="/connect">${apps.length ? "Connect another app" : "Connect an app"}</a>
+  </section>`;
+}
+
 export function memoriesPage(
   memories: Memory[],
-  opts: { query?: string; total?: number; invite?: InviteNote; cleanupCount?: number; conflictCount?: number; setup?: SetupState; finished?: [string, string] } = {}
+  opts: { query?: string; total?: number; invite?: InviteNote; cleanupCount?: number; conflictCount?: number; setup?: SetupState; finished?: [string, string]; extras?: HomeExtras } = {}
 ): Html {
   const query = opts.query ?? "";
   const total = opts.total ?? memories.length;
   if (total === 0 && opts.setup) {
     return layout(
       "Your Context",
-      html`<h1>Let's set up Context</h1>
+      html`<h1>Let’s set up Context</h1>
+        ${setupChecklist(opts.setup, "Five short steps. Each one ticks itself off when it’s done.")}
         ${opts.setup.apps.length ? firstHandoff() : ""}
-        ${setupChecklist(opts.setup, "Five short steps. Each one ticks itself off when it's done.")}
         ${opts.invite?.justConnected ? inviteNote(opts.invite) : ""}`,
       { signedIn: true, current: "/" }
     );
@@ -585,73 +642,167 @@ export function memoriesPage(
       "Your Context",
       html`<div class="empty">
           ${Crab("curious")}
-          <h1>Nothing here yet</h1>
-          <p class="lead">Bring in what your AI already knows, or add an AI app and start chatting.</p>
+          <h1>Your memory card is empty</h1>
+          <p class="lead">Bring in what your AI already knows about you, or connect an AI app and start chatting.</p>
           <div class="row">
             <a class="btn btn-primary" href="/import">Bring in my memories</a>
-            <a class="btn btn-ghost" href="/connect">Add an AI app</a>
+            <a class="btn btn-ghost" href="/connect">Connect an AI app</a>
           </div>
         </div>
         ${opts.invite?.justConnected ? inviteNote(opts.invite) : ""}`,
       { signedIn: true, current: "/" }
     );
   }
-  const sections = CATEGORIES.map((cat) => {
+  const guesses = memories.filter((m) => !m.explicit).length;
+  const newest = [...memories].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const shown = newest.length > MAX_BLOCKS ? newest.slice(0, MAX_BLOCKS - 1) : newest;
+  // Open on a guess when there is one: checking guesses is the most useful thing to do here.
+  const selected = shown.find((m) => !m.explicit) ?? shown[0];
+  const used = CATEGORIES.filter((cat) => memories.some((m) => m.category === cat));
+  const sections = used.map((cat) => {
     const items = memories.filter((m) => m.category === cat);
-    if (items.length === 0) return "";
     return html`<section><details class="category" data-category="${cat}" open>
       <summary><h2>${CATEGORY_LABELS[cat]} <small>${items.length}</small></h2></summary>
-      ${items.map(memoryCard)}
+      ${items.map((m) => html`<div id="m-${m.id}">${memoryCard(m)}</div>`)}
     </details></section>`;
   });
-  return layout(
+  const appNames = [...new Set((opts.extras?.apps ?? []).map((a) => a.app))];
+  return shell(
     "Your Context",
-    html`${opts.setup?.apps.length ? firstHandoff() : ""}${opts.setup ? setupChecklist(opts.setup) : opts.finished ? setupFinished(...opts.finished) : ""}
-      ${opts.invite?.justConnected ? inviteNote(opts.invite) : ""}
-      ${opts.conflictCount
-        ? html`<p class="note">${opts.conflictCount} fact${opts.conflictCount === 1 ? "" : "s"} you brought in disagree${opts.conflictCount === 1 ? "s" : ""} with what Context already knew. <a href="/conflicts">Pick what's right</a></p>`
-        : ""}
-      ${opts.cleanupCount
-        ? html`<p class="note">Cleanup found ${opts.cleanupCount} thing${opts.cleanupCount === 1 ? "" : "s"} to tidy up. <a href="/cleanup">Review</a></p>`
-        : ""}
-      <h1>What your AI knows about you</h1>
-      <form class="search" method="get" action="/" role="search">
-        <input type="search" name="q" value="${query}" placeholder="Search your memories" aria-label="Search your memories" maxlength="200">
-        <button class="btn btn-primary btn-small">Search</button>
-      </form>
-      ${query
-        ? html`<p class="muted"><span id="count">${memories.length}</span> of ${total} memories match “${query}”. <a href="/">Clear</a></p>`
-        : html`<p class="muted"><span id="count">${memories.length}</span> memories. Check the ones marked “AI guessed”.</p>`}
-      <p class="muted" style="font-size:.9rem;margin-top:6px"><a href="/export/memories.md" download>Download a copy</a></p>
-      ${query && memories.length === 0 ? html`<p style="margin-top:20px">Nothing matches. Try fewer or shorter words.</p>` : ""}
-      ${sections}
-      ${opts.invite && !opts.invite.justConnected ? inviteNote(opts.invite) : ""}
+    html`<main>
+      <div class="band on-dark"><div class="wrap">
+        <h1>What your AI knows about you</h1>
+        ${query
+          ? html`<p><span id="count">${memories.length}</span> of ${total} memories match “${query}”. <a href="/">Show them all</a></p>`
+          : html`<p><span id="count">${memories.length}</span> memor${memories.length === 1 ? "y" : "ies"}${appNames.length ? `, shared with ${listNames(appNames)}` : ""}. Pick a block to read it.${guesses ? " The ones with a ? are guesses, so check those first." : ""}</p>`}
+      </div></div>
+      <div class="wrap home-body">
+        ${opts.setup ? setupChecklist(opts.setup) : opts.finished ? setupFinished(...opts.finished) : ""}
+        ${opts.setup?.apps.length ? firstHandoff() : ""}
+        ${opts.invite?.justConnected ? inviteNote(opts.invite) : ""}
+        ${opts.conflictCount
+          ? html`<p class="note">${opts.conflictCount} fact${opts.conflictCount === 1 ? "" : "s"} you brought in disagree${opts.conflictCount === 1 ? "s" : ""} with what Context already knew. <a href="/conflicts">Pick what’s right</a></p>`
+          : ""}
+        ${opts.cleanupCount
+          ? html`<p class="note">${opts.cleanupCount} ${opts.cleanupCount === 1 ? "memory looks" : "memories look"} repeated or out of date. <a href="/cleanup">Tidy up</a></p>`
+          : ""}
+        ${selected
+          ? html`<div class="unit">${memoryBlocks(memories, shown, selected)}${memoryScreen(shown, selected)}</div>`
+          : html`<p class="note">Nothing matches “${query}”. Try fewer or shorter words.</p>`}
+        ${opts.extras && !query ? html`<div class="pair">${savedWork(opts.extras.work)}${connectedApps(opts.extras.apps)}</div>` : ""}
+        <section id="list">
+          <div class="list-head">
+            <h2>${query ? "Matching memories" : "All your memories"}</h2>
+            <form class="search" method="get" action="/" role="search">
+              <input type="search" name="q" value="${query}" placeholder="Search your memories" aria-label="Search your memories" maxlength="200">
+              <button class="btn btn-primary btn-small">Search</button>
+            </form>
+            <div class="chips" role="group" aria-label="Show">
+              <button type="button" data-show="all" aria-pressed="true">All</button>
+              ${guesses ? html`<button type="button" data-show="guess" aria-pressed="false">AI guessed</button>` : ""}
+              ${used.map((cat) => html`<button type="button" data-show="${cat}" aria-pressed="false">${CATEGORY_LABELS[cat]}</button>`)}
+            </div>
+            <p class="muted"><a href="/export/memories.md" download>Download a copy</a></p>
+          </div>
+          ${sections}
+        </section>
+        ${opts.invite && !opts.invite.justConnected ? inviteNote(opts.invite) : ""}
+      </div>
+      </main>
       <script>
+        const list = document.getElementById("list");
+        const blocks = [...document.querySelectorAll("[data-pick]")];
+        const screenBox = document.getElementById("screen-memory");
+        const cardsFor = (id) => document.querySelectorAll('.card[data-memory="' + id + '"]');
+        const blockFor = (id) => blocks.find((b) => b.dataset.pick === id);
+
+        // Open a memory on the screen: a copy of its card in the list, so both offer the same actions.
+        function pick(id, scroll) {
+          const from = list.querySelector('.card[data-memory="' + id + '"]');
+          if (!from) return;
+          const copy = from.cloneNode(true);
+          copy.querySelectorAll("details").forEach((d) => (d.open = false));
+          screenBox.replaceChildren(copy);
+          blocks.forEach((b) => (b.dataset.pick === id ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current")));
+          document.getElementById("screen-at").textContent = blocks.indexOf(blockFor(id)) + 1 + " of " + blocks.length;
+          // On a phone the screen sits under the card, so bring it into view.
+          if (scroll && matchMedia("(max-width: 900px)").matches) {
+            const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+            document.getElementById("screen").scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
+          }
+        }
+        document.addEventListener("click", (e) => {
+          const block = e.target.closest("[data-pick]");
+          if (block) { e.preventDefault(); return pick(block.dataset.pick, true); }
+          const step = e.target.closest("[data-step]");
+          if (step && blocks.length) {
+            const at = blocks.findIndex((b) => b.getAttribute("aria-current") === "true");
+            return pick(blocks[(at + Number(step.dataset.step) + blocks.length) % blocks.length].dataset.pick);
+          }
+          const chip = e.target.closest("[data-show]");
+          if (chip) return show(chip.dataset.show);
+          // Cancel closes the edit box.
+          if (e.target.matches("[data-close]")) e.target.closest("details").open = false;
+        });
+
+        // Show one kind of memory: the list is filtered and the other blocks fade.
+        let showing = "all";
+        function show(kind) {
+          showing = kind;
+          document.querySelectorAll("[data-show]").forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.show === kind)));
+          const matches = (category, guess) => kind === "all" || (kind === "guess" ? guess : category === kind);
+          blocks.forEach((b) => b.classList.toggle("dim", !matches(b.dataset.category, b.classList.contains("guess"))));
+          list.querySelectorAll("details.category").forEach((d) => {
+            let left = 0;
+            d.querySelectorAll(".card").forEach((c) => {
+              const on = matches(d.dataset.category, c.hasAttribute("data-guess"));
+              c.hidden = !on;
+              if (on) left++;
+            });
+            d.closest("section").hidden = !left;
+          });
+        }
+
         // Send card actions in the background so the page doesn't reload and lose your scroll position.
         // Without JavaScript the forms still work as normal posts.
         document.addEventListener("submit", async (e) => {
           const card = e.target.closest(".card[data-memory]");
           if (!card) return;
           e.preventDefault();
+          const id = card.dataset.memory;
+          const open = screenBox?.firstElementChild?.dataset.memory === id;
           const res = await fetch(e.target.action, { method: "POST", body: new FormData(e.target), headers: { "X-Fragment": "1" } });
           if (!res.ok) return location.reload();
+          const block = blockFor(id);
           if (res.status === 204) {
-            const section = card.closest("section");
-            card.remove();
+            const section = list.querySelector('.card[data-memory="' + id + '"]')?.closest("section");
+            cardsFor(id).forEach((c) => c.remove());
             const left = section?.querySelectorAll(".card").length;
             if (section && !left) section.remove();
             else if (section) section.querySelector("summary small").textContent = left;
             const count = document.getElementById("count");
             count.textContent = Number(count.textContent) - 1;
+            if (!block) return;
+            const at = blocks.indexOf(block);
+            blocks.splice(at, 1);
+            block.outerHTML = '<span class="block free" aria-hidden="true"></span>';
+            if (!blocks.length) return location.reload();
+            const current = blocks.find((b) => b.getAttribute("aria-current") === "true") ?? blocks[Math.min(at, blocks.length - 1)];
+            if (open || !screenBox.firstElementChild) pick(current.dataset.pick);
+            else document.getElementById("screen-at").textContent = blocks.indexOf(current) + 1 + " of " + blocks.length;
           } else {
-            card.outerHTML = await res.text();
+            const next = await res.text();
+            cardsFor(id).forEach((c) => (c.outerHTML = next));
+            const now = list.querySelector('.card[data-memory="' + id + '"]');
+            if (block && now) {
+              block.classList.toggle("guess", now.hasAttribute("data-guess"));
+              block.setAttribute("aria-label", now.querySelector(".memory-text").textContent);
+            }
+            if (showing !== "all") show(showing);
           }
         });
 
-        // Cancel closes the edit box; opening it puts the cursor at the end of the text.
-        document.addEventListener("click", (e) => {
-          if (e.target.matches("[data-close]")) e.target.closest("details").open = false;
-        });
+        // Opening the edit box puts the cursor at the end of the text.
         document.addEventListener("toggle", (e) => {
           if (!e.target.matches?.("details.edit") || !e.target.open) return;
           const box = e.target.querySelector("textarea");
@@ -686,14 +837,15 @@ export interface InviteNote {
 
 function inviteNote(invite: InviteNote): Html {
   return html`<div class="note" style="margin:${invite.justConnected ? "0 0 24px" : "28px 0 0"}">
-    <p>${invite.justConnected ? html`<b>You're connected.</b> ` : ""}Invite a friend. You both get a month of Pro free. <a href="/invite">How it works</a></p>
+    <p>${invite.justConnected ? html`<b>You’re connected.</b> ` : ""}Invite a friend and you both get a month of Pro free. <a href="/invite">How it works</a></p>
     <div class="copy-row"><code id="invite-link">${invite.link}</code><button class="btn btn-ghost btn-small" type="button" data-copy="invite-link">Copy link</button></div>
   </div>`;
 }
 
 export function memoryCard(m: Memory): Html {
-  return html`<div class="card" data-memory="${m.id}">
-    <div class="memory-text">${m.content}</div>
+  return html`<div class="card" data-memory="${m.id}"${m.explicit ? "" : raw(" data-guess")}>
+    <span class="memory-cat">${CATEGORY_LABELS[m.category]}</span>
+    <div class="memory-text${m.content.length > 140 ? " long" : ""}">${m.content}</div>
     <div class="meta">
       ${m.explicit ? "" : html`<span class="tag assumed">AI guessed</span>`}
       <span>Saved by ${m.source}</span>
@@ -703,9 +855,9 @@ export function memoryCard(m: Memory): Html {
     <div class="meta actions">
       ${m.explicit
         ? ""
-        : html`<form class="inline" method="post" action="/memories/${m.id}/confirm"><button>Confirm</button></form>`}
+        : html`<form class="inline" method="post" action="/memories/${m.id}/confirm"><button class="yes">That’s right</button></form>`}
       <details class="edit">
-        <summary>Edit</summary>
+        <summary>Change it</summary>
         <form class="edit-form" method="post" action="/memories/${m.id}/edit">
           <textarea name="content" rows="3" required maxlength="500" aria-label="Memory">${m.content}</textarea>
           <div class="edit-row">
@@ -717,13 +869,13 @@ export function memoryCard(m: Memory): Html {
               </select>
             </label>
             <div class="row">
-              <button class="btn btn-ghost btn-small" type="button" data-close>Cancel</button>
-              <button class="btn btn-primary btn-small">Save</button>
+              <button type="button" data-close>Cancel</button>
+              <button class="btn-primary">Save</button>
             </div>
           </div>
         </form>
       </details>
-      <form class="inline" method="post" action="/memories/${m.id}/forget"><button>Forget</button></form>
+      <form class="inline" method="post" action="/memories/${m.id}/forget"><button>Forget it</button></form>
     </div>
   </div>`;
 }
@@ -781,7 +933,7 @@ function digestCard(d: Digest, weeks: string[]): Html {
       ? html`<h3>Gone quiet</h3>
           <ul>${d.stalled.map((t) => html`<li><a href="/work/${t.id}">${t.title}</a> <span class="muted">(last saved ${formatDate(t.updated_at)})</span></li>`)}</ul>`
       : ""}
-    <p class="muted" style="font-size:.9rem">${d.overview ? "Written by AI from your checkpoints. " : ""}A new digest arrives every Monday.${others.length
+    <p class="muted" style="font-size:.9rem">${d.overview ? "An AI wrote this from your checkpoints. " : ""}You get a new one every Monday.${others.length
       ? html` Earlier weeks: ${others.map((w, i) => html`${i ? " · " : ""}<a href="/work?week=${w}">${weekLabel(w)}</a>`)}`
       : ""}</p>
   </section>`;
@@ -814,7 +966,7 @@ export function threadsPage(v: WorkView): Html {
   }
   const hits = v.hits ?? [];
   const search = html`<form class="search" method="get" action="/work" role="search">
-    <input type="search" name="q" value="${query ?? ""}" placeholder="${plan === "pro" ? "Search your work by meaning or words" : "Search your work"}" aria-label="Search your work" maxlength="200">
+    <input type="search" name="q" value="${query ?? ""}" placeholder="Search your work" aria-label="Search your work" maxlength="200">
     <button class="btn btn-primary btn-small">Search</button>
   </form>`;
   if (query) {
@@ -824,7 +976,7 @@ export function threadsPage(v: WorkView): Html {
         ${search}
         ${v.limited
           ? html`<p>Too many searches in a row. Try again in a minute.</p>`
-          : html`<p class="muted">${hits.length} thread${hits.length === 1 ? " matches" : "s match"} “${query}”. <a href="/work">Clear</a></p>
+          : html`<p class="muted">${hits.length} result${hits.length === 1 ? "" : "s"} for “${query}”. <a href="/work">Show everything</a></p>
               ${hits.length === 0
                 ? html`<p style="margin-top:20px">Nothing matches. ${plan === "pro" ? "Try other words." : html`Try other words. <a href="/account">Pro</a> also searches by meaning.`}</p>`
                 : hits.map((h) => threadCard(h.thread, h.match))}`}`,
@@ -835,12 +987,12 @@ export function threadsPage(v: WorkView): Html {
     plan === "pro"
       ? v.digest
         ? digestCard(v.digest, v.weeks ?? [])
-        : html`<p class="muted" style="font-size:.9rem;margin-top:12px">Your weekly digest of what you worked on arrives on Monday.</p>`
-      : html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="/account">Pro</a> adds a weekly digest of your work and search by meaning.</p>`;
+        : html`<p class="muted" style="font-size:.9rem;margin-top:12px">A summary of your week arrives here every Monday.</p>`
+      : html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="/account">Pro</a> adds a summary of your week and search by meaning.</p>`;
   return layout(
     "Work",
     html`<h1>Work in progress</h1>
-      <p class="muted">Work your AI apps saved so another app can carry on. Ask any of them to “continue” one.</p>
+      <p class="muted">What your AI apps saved so you can finish it somewhere else. Say “continue” and the name of the work in any connected app.</p>
       ${search}
       ${digest}
       ${threads.map((t) => threadCard(t))}`,
@@ -863,8 +1015,8 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan, fac
       <h1>${t.title}</h1>
       <div class="meta">${STATUS_TAG[statusLabel(t)]}<span>Started ${formatDate(t.created_at)}</span><span>Updated ${formatDate(t.updated_at)}</span></div>
       <section class="card thread-state">
-        <h2>Take this project to a fresh chat</h2>
-        <p>In a connected app, say “Use Context to continue ${t.title}.” For any other chat, edit and copy this brief. Edits here apply only to the copy.</p>
+        <h2>Carry on in a new chat</h2>
+        <p>In a connected app, say “Use Context to continue ${t.title}.” Anywhere else, copy this brief and paste it in. You can edit it first. That only changes your copy.</p>
         <label for="project-brief">Project brief</label>
         <textarea id="project-brief" rows="8">${[plan === "pro" && latestChanges(real), projectBrief(t, checkpoints, facts)].filter(Boolean).join("\n\n")}</textarea>
         <button class="btn btn-primary" type="button" data-copy="project-brief">Copy brief</button>
@@ -872,30 +1024,31 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan, fac
       ${feedback ? html`<form method="post" class="card" action="/work/${t.id}/feedback"><label>What did you still have to explain?
         <select name="answer">${["nothing","goal","decision","next step","other"].map(a => html`<option>${a}</option>`)}</select></label>
         <button class="btn btn-ghost">Send feedback</button></form>` : ""}
-      <section id="project-facts" class="card thread-state"><h2>Pinned project facts</h2>
-        <p>Save constraints here for this project. For preferences that apply to all your work, <a href="/">use your shared memory</a>.</p>
-        ${facts.map(f => html`<form method="post" action="/work/${t.id}/pins">
+      <section id="project-facts" class="card thread-state"><h2>Facts to stick to</h2>
+        <p>Add anything every app should respect on this project, like a budget or a deadline. Things that are true of all your work belong in <a href="/">your memories</a>.</p>
+        ${facts.map(f => html`<form class="fact" method="post" action="/work/${t.id}/pins">
           <p><strong>${f.label}</strong> · ${f.value}</p>
           <input type="hidden" name="label" value="${f.label}"><input type="hidden" name="value" value="${f.value}">
           <input type="hidden" name="proposal" value="${f.proposed ?? ""}">
-          ${plan === "pro" && f.proposed ? html`<p>Checkpoint proposes: ${f.proposed}</p>
-            <button name="action" value="accept">Use proposed value</button> <button name="action" value="keep">Keep current value</button>` : ""}
-          <button name="action" value="remove">Remove pin</button></form>`)}
+          ${plan === "pro" && f.proposed ? html`<p>One of your AI apps wants to change this to: ${f.proposed}</p>` : ""}
+          <div class="actions">${plan === "pro" && f.proposed ? html`<button class="btn btn-small btn-primary" name="action" value="accept">Use the new one</button>
+            <button class="btn btn-small btn-ghost" name="action" value="keep">Keep this one</button>` : ""}
+            <button class="btn btn-small btn-ghost" name="action" value="remove">Remove</button></div></form>`)}
         <form method="post" action="/work/${t.id}/pins">
-          <label>Label <input name="label" maxlength="60" placeholder="Audience" required></label>
-          <label>Project fact <input name="value" maxlength="400" required></label>
-          <button class="btn btn-ghost" name="action" value="pin">Pin to this project</button>
+          <label>Name <input name="label" maxlength="60" placeholder="Budget" required></label>
+          <label>Fact <input name="value" maxlength="400" placeholder="No more than €9,000" required></label>
+          <button class="btn btn-ghost" name="action" value="pin">Add to this project</button>
         </form>
-        ${plan === "free" ? html`<p><a href="/account">Pro</a> lets you review changes when a checkpoint proposes a new value for a pin.</p>` : ""}
+        ${plan === "free" ? html`<p><a href="/account">Pro</a> asks you before an AI app changes one of these facts.</p>` : ""}
       </section>
       ${t.summary
         ? html`<section class="card thread-state">
             <h2>Story so far</h2>
             <p>${t.summary}</p>
-            <p class="muted" style="font-size:.9rem">Written by AI from the checkpoints below${t.summary_until && real.some((c) => c.created_at > t.summary_until!) ? ", before the newest ones" : ""}. It updates after new checkpoints.</p>
+            <p class="muted" style="font-size:.9rem">An AI wrote this from the checkpoints below${t.summary_until && real.some((c) => c.created_at > t.summary_until!) ? ", before the newest ones" : ""}. It updates after new checkpoints.</p>
           </section>`
         : plan === "free" && real.length >= 3
-          ? html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="/account">Pro</a> adds an AI summary of long threads.</p>`
+          ? html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="/account">Pro</a> adds a short summary when a piece of work gets long.</p>`
           : ""}
       ${m
         ? html`<section class="card thread-state">
@@ -907,7 +1060,7 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan, fac
             ${list("Decisions", m.decisions)}
             ${verbatimBlocks(m.verbatim)}
             ${list("Links and files", m.artifacts)}
-            <p class="muted" style="font-size:.9rem">This is what an AI app sees when you ask it to continue.</p>
+            <p class="muted" style="font-size:.9rem">This is what your AI reads when you say “continue”.</p>
           </section>`
         : html`<p>No checkpoints yet.</p>`}
       ${real.length
@@ -926,8 +1079,8 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan, fac
             )}
             ${t.carried
               ? html`<p class="muted" style="font-size:.9rem">${plan === "pro"
-                  ? "Older checkpoints are summarised above."
-                  : html`Free keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints. Older ones are folded into “Where it stands”, so nothing important is lost. <a href="/account">Pro</a> keeps the full timeline.`}</p>`
+                  ? "Older checkpoints are summed up above."
+                  : html`Free keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints. Older ones are folded into “Where it stands”, which keeps their decisions and exact text. <a href="/account">Pro</a> keeps the full timeline.`}</p>`
               : ""}
           </section>`
         : ""}
@@ -939,8 +1092,8 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan, fac
         <details class="edit">
           <summary>Delete</summary>
           <form method="post" action="/work/${t.id}/delete">
-            <p>This deletes the thread and all its checkpoints for good.</p>
-            <button class="btn btn-small">Delete this thread</button>
+            <p>This deletes this work and all its checkpoints. You can’t undo it.</p>
+            <button class="btn btn-danger btn-small">Delete it</button>
           </form>
         </details>
       </div>`,
@@ -953,16 +1106,16 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan, fac
 export function importPage(prompt: string): Html {
   return layout(
     "Import",
-    html`<h1>Bring in what your AI knows</h1>
-      <p class="lead">Two quick steps.</p>
+    html`<h1>Bring in what your AI already knows</h1>
+      <p class="lead">Copy, paste, copy, paste. It takes about 30 seconds.</p>
       <ol class="steps" style="margin-top:24px">
         <li><div>
-          <p>Send this message to the AI app that knows you best, like ChatGPT:</p>
+          <p>Send this message to the AI app you’ve used the most:</p>
           <pre id="prompt">${prompt}</pre>
           <button class="btn btn-ghost btn-small" type="button" data-copy="prompt">Copy message</button>
         </div></li>
         <li><div>
-          <p>Copy its answer and paste it here. If it says there's more, reply “continue” and paste that too.</p>
+          <p>Copy its answer and paste it here. If it says there’s more, reply “continue” and paste that in as well.</p>
           <form method="post" action="/import" class="stack" style="margin-top:12px">
             <label>It came from
               <select name="source">
@@ -986,9 +1139,9 @@ export function importPage(prompt: string): Html {
 }
 
 export function importResultPage(saved: number, skipped: string[], limitNote?: string, conflicts: SuggestionView[] = []): Html {
-  const notes = html`${limitNote ? html`<p class="warn">Some lines weren't brought in. ${limitNote}</p>` : ""}
+  const notes = html`${limitNote ? html`<p class="warn">We couldn’t bring in every line. ${limitNote}</p>` : ""}
     ${skipped.length
-      ? html`<p class="muted" style="margin-top:16px">${skipped.length} line(s) couldn't be read, so they were skipped:</p>
+      ? html`<p class="muted" style="margin-top:16px">${skipped.length} line${skipped.length === 1 ? "" : "s"} didn’t look like a memory, so we skipped ${skipped.length === 1 ? "it" : "them"}:</p>
           <pre>${skipped.join("\n")}</pre>`
       : ""}`;
   if (conflicts.length) {
@@ -997,9 +1150,9 @@ export function importResultPage(saved: number, skipped: string[], limitNote?: s
       "Imported",
       html`<p class="muted" style="margin-bottom:4px">Brought in ${saved} memor${saved === 1 ? "y" : "ies"}.</p>
         <h1>${n === 1 ? "One of them disagrees" : `${n} of them disagree`} with what Context already knew</h1>
-        <p class="lead">Usually one app just knew something more recent. Keep the one that's true now, and Context forgets the other.</p>
+        <p class="lead">One app probably knew something newer. Keep the one that’s true now and Context forgets the other.</p>
         ${conflictList(conflicts, html`<p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`)}
-        <p id="conflicts-later" class="muted" style="margin-top:20px;font-size:.92rem"><a href="/">Do this later</a>. They'll wait for you on your memories page.</p>
+        <p id="conflicts-later" class="muted" style="margin-top:20px;font-size:.92rem"><a href="/">Do this later</a>. They’ll be waiting on your memories page.</p>
         ${notes}`,
       { signedIn: true, current: "/import" }
     );
@@ -1056,7 +1209,7 @@ function conflictCard(s: SuggestionView): Html {
 /** The conflict cards, plus a script that resolves them in place. `done` shows once the last one is sorted. */
 function conflictList(items: SuggestionView[], done: Html): Html {
   return html`<div id="conflicts">${items.map(conflictCard)}</div>
-    <div id="conflicts-done" class="empty" hidden>${Crab("happy")}<p class="lead">All sorted. Every app now gets the same facts.</p>${done}</div>
+    <div id="conflicts-done" class="empty" hidden>${Crab("happy")}<p class="lead">All sorted. Your AI apps now agree on the facts.</p>${done}</div>
     <script>
       // Resolve each conflict without reloading the page. Without JavaScript the forms post as normal.
       document.addEventListener("submit", async (e) => {
@@ -1079,8 +1232,8 @@ export function conflictsPage(items: SuggestionView[]): Html {
   return layout(
     "Pick what's right",
     items.length
-      ? html`<h1>Pick what's right</h1>
-          <p class="lead">These facts disagree, usually because one app knew something more recent than another. Keep the one that's true now, and Context forgets the other.</p>
+      ? html`<h1>Pick what’s right</h1>
+          <p class="lead">These facts disagree. One app probably knew something newer than another. Keep the one that’s true now and Context forgets the other.</p>
           ${conflictList(items, back)}`
       : html`<div class="empty">${Crab("happy")}<h1>Nothing to sort out</h1><p class="lead">None of your memories disagree right now.</p>${back}</div>`,
     { signedIn: true }
@@ -1255,29 +1408,29 @@ function connectSteps(mcpUrl: string): Html {
       ${APP_GUIDES.map((a) => html`<h3 id="${a.id}">${a.name}</h3>${guideSteps(a, mcpUrl)}`)}
       <p>Coding tools sign in the same way as the chat apps, so they work on the Free plan. In Claude Code, Context's hooks can also save where your work stands by itself: see <a href="/guides/persistent-context-ai-coding-sessions">keep context across AI coding sessions</a>.</p>
       <h3>Then add Context's note to its settings</h3>
-      <p>Paste this into each app's custom instructions, so it checks Context in every chat without being asked. ${APP_GUIDES.map((a) => `In ${a.name}: ${a.settings}.`).join(" ")}</p>
+      <p>Paste this into each app’s custom instructions. It tells the app to check your memory at the start of every chat. ${APP_GUIDES.map((a) => `In ${a.name}: ${a.settings}.`).join(" ")}</p>
       <pre>${ASSISTANT_INSTRUCTIONS}</pre>`;
 }
 
 function firstHandoff(): Html {
-  return html`<section class="card"><h2>Try your first handoff</h2>
-    <p>In a chat where you’re already working on something, send this message.</p>
+  return html`<section class="card"><h2>Try it: carry on in a new chat</h2>
+    <p>Open a chat where you’re in the middle of something and send this:</p>
     <div class="copy-row"><code id="first-handoff">Use Context to save where we are. Give me the project name and what to say in a fresh chat.</code>
     <button class="btn btn-ghost" type="button" data-copy="first-handoff">Copy message</button></div>
-    <p>Open a fresh chat in the same app and use the phrase on your receipt.</p></section>`;
+    <p>Your AI will give you a line to say. Open a new chat, say it, and you’re back where you stopped.</p></section>`;
 }
 
 export function connectPage(mcpUrl: string, chosen?: AppId): Html {
   const app = appGuide(chosen);
   return layout(
     "Connect",
-    html`<h1 id="setup">Add Context to an AI app</h1>
-      <p class="lead">Pick the app. You do this once for each AI app you use.</p>
+    html`<h1 id="setup">Connect an AI app</h1>
+      <p class="lead">Pick one to see the steps. You only do this once for each app.</p>
       ${appPicker("/connect", chosen)}
       ${app
         ? html`${oneAppGuide(app, mcpUrl)}${firstHandoff()}
             <h2>Then add Context's note to ${app.name}'s settings</h2>
-            <p class="muted">So it checks Context in every chat without being asked.</p>
+            <p class="muted">This tells it to check your memory at the start of every chat, so you don’t have to ask.</p>
             ${settingsNote(`In ${app.name}: ${app.settings}`, "instructions")}`
         : ""}`,
     { signedIn: true, current: "/connect" }
@@ -1325,7 +1478,7 @@ function setUpApp(s: SetupState, nth: 0 | 1): Html {
   const app = s.apps[nth];
   if (app && !app.instructed) {
     const guide = APP_GUIDES.find((g) => isGuideFor(g, app.app));
-    return html`<p><b>${app.app} is connected.</b> Now paste this note into its settings, so it checks Context in every chat without being asked.</p>
+    return html`<p><b>${app.app} is connected.</b> Now paste this note into its settings. It tells the app to check your memory at the start of every chat.</p>
       ${settingsNote(guide ? `In ${app.app}: ${guide.settings}` : "In its custom instructions", `note-${nth}`)}
       <form method="post" action="/setup/instructions" class="done-check">
         <input type="hidden" name="app" value="${app.app}">
@@ -1335,7 +1488,7 @@ function setUpApp(s: SetupState, nth: 0 | 1): Html {
   const connected = s.apps.map((a) => a.app);
   const chosen = appGuide(s.chosen);
   const show = chosen && !connected.some((app) => isGuideFor(chosen, app));
-  return html`${nth === 1 ? html`<p>Any other AI app you use. This is where it pays off.</p>` : ""}
+  return html`${nth === 1 ? html`<p>Pick another AI app you use. It will know what you told the first one.</p>` : ""}
     ${appPicker("/", s.chosen, connected)}
     ${show
       ? html`${oneAppGuide(chosen, s.mcpUrl)}${doneCheck(`We haven't seen ${chosen.name} connect yet. Make sure you clicked Allow on the Context page it opened.`)}`
@@ -1358,13 +1511,13 @@ function setupChecklist(s: SetupState, intro?: string): Html {
       done: done.imported,
       title: "Bring in what it already knows",
       doneTitle: html`${s.memories} memor${s.memories === 1 ? "y" : "ies"} in your Context`,
-      body: html`<p>Send one message to ${first} and paste its answer back. About 30 seconds, and your AI apps know you from the start.</p>
+      body: html`<p>Send one message to ${first} and paste the answer into Context. It takes about 30 seconds, and your AI apps know you from the first chat.</p>
         <a class="btn btn-primary btn-small" href="/import">Bring in my memories</a>`
     },
     {
       done: done.told,
       title: html`Tell ${first} something new`,
-      doneTitle: html`${first} saved it to Context`,
+      doneTitle: html`${first === "your AI app" ? "Your AI app" : first} saved it to Context`,
       body: html`<p>Start a new chat in ${first} and tell it something true about you. For example:</p>
         <div class="copy-row"><code id="tell-it">${TELL_IT}</code><button class="btn btn-ghost btn-small" type="button" data-copy="tell-it">Copy</button></div>
         ${doneCheck(`We haven't seen ${first} save anything yet. Make sure you started a new chat after adding the note to its settings.`)}`
@@ -1443,8 +1596,8 @@ function setupFinished(first: string, second: string): Html {
   return html`<section class="setup setup-won" id="setup" aria-label="You're set up">
     ${Crab("happy")}
     <div>
-      <h2>You're set up.</h2>
-      <p>${second} just used what you told ${first}. From now on, tell any of them something once and they all know it.</p>
+      <h2>You’re set up.</h2>
+      <p>${second} just used what you told ${first}. From now on, you only have to tell one of them.</p>
       <p class="muted" style="font-size:.92rem">Use another AI app too? <a href="/connect">Add it the same way</a>.</p>
     </div>
   </section>`;
@@ -1461,15 +1614,15 @@ export function consentPage(client: ClientInfo, request: AuthRequest, handle: st
   const name = client.clientName ?? client.clientId;
   const verified = client.clientId.startsWith("https://")
     ? html`Published by <strong>${new URL(client.clientId).hostname}</strong>.`
-    : html`This app registered itself; its name is not verified.`;
+    : html`We haven’t checked that this app is who it says it is.`;
   return layout(
     `Allow ${name}?`,
     html`<div class="empty">${Crab("curious")}</div>
       <h1>Let ${name} use your Context?</h1>
-      <p>It will be able to read, add, change and forget memories for <strong>${email}</strong>.</p>
+      <p>It will be able to read, add, change and delete memories for <strong>${email}</strong>.</p>
       <p class="muted">${verified} Access will be sent to <strong>${redirectHost}</strong>.</p>
       ${local
-        ? html`<p class="warn">This sends access to an app on your computer. Only continue if you just started connecting from it.</p>`
+        ? html`<p class="warn">This sends access to an app on your computer. Only continue if you just tried to connect it yourself.</p>`
         : ""}
       <form method="post" action="/authorize" style="margin-top:24px">
         <input type="hidden" name="handle" value="${handle}">
@@ -1497,8 +1650,8 @@ export function errorPage(message: string): Html {
 export function notFoundPage(signedIn: boolean): Html {
   return layout(
     "Page not found",
-    html`<div class="empty">${Crab("confused")}<h1>We couldn't find that page</h1>
-      <p class="lead">The link may be old, or there may be a typo in it.</p>
+    html`<div class="empty">${Crab("confused")}<h1>We couldn’t find that page</h1>
+      <p class="lead">The link may be old, or it may have a typo.</p>
       <a class="btn btn-primary" href="/">${signedIn ? "Back to your memories" : "Go to the home page"}</a></div>`,
     { signedIn }
   );
@@ -1512,7 +1665,7 @@ export function invitePage(link: string, stats: ReferralStats): Html {
     "Invite friends",
     html`<div class="empty">${Crab("waving")}</div>
       <h1>Invite a friend. You both get a month of Pro free.</h1>
-      <p class="lead">Send this link. When your friend joins and adds an AI app, you both get a month free.</p>
+      <p class="lead">Send them this link. Once they join and connect an AI app, you both get your free month.</p>
       <div class="copy-row"><code id="invite-link">${link}</code><button class="btn btn-primary btn-small" type="button" data-copy="invite-link">Copy link</button></div>
       <div class="stats">
         <div><b>${stats.joined}</b><span>friends joined</span></div>
@@ -1522,8 +1675,8 @@ export function invitePage(link: string, stats: ReferralStats): Html {
       <h2>How it works</h2>
       <ol class="steps">
         <li><div>Your friend opens your link and signs up.</div></li>
-        <li><div>They add Context to their first AI app, like ChatGPT or Claude.</div></li>
-        <li><div>You both get 30 days of Pro. Already paying? Your free days wait until you stop.</div></li>
+        <li><div>They connect their first AI app, like ChatGPT or Claude.</div></li>
+        <li><div>You both get 30 days of Pro. Already paying? We save your free days for when you stop.</div></li>
       </ol>
       <p class="muted" style="margin-top:20px;font-size:.9rem">Up to ${MAX_REFERRAL_REWARDS} free months. <a href="/terms">Terms</a> apply.</p>`,
     { signedIn: true, current: "/invite" }
@@ -1538,7 +1691,7 @@ export function docsPage(site: Site): Html {
     "How Context works",
     html`<div class="legal">
       <h1>How Context works</h1>
-      <p>Context is one long-term memory that all your AI assistants share. Tell Claude something about yourself and ChatGPT, Gemini and Grok can know it too. You own the memory: you can see, edit, export and delete everything on this site.</p>
+      <p>Context is one memory that all your AI assistants share. Tell Claude something about yourself, and ChatGPT, Gemini and Grok can use it too. The memory is yours. You can read, change, download and delete all of it on this site.</p>
       <h2>Getting started</h2>
       <ol>
         <li><a href="/login">Sign in with Google</a>.</li>
@@ -1558,12 +1711,12 @@ export function docsPage(site: Site): Html {
       <p>Assistants are told not to save health details, passwords, secrets or one-off tasks.</p>
       <h2 id="work">Carry work between apps</h2>
       <p>Start something in one AI app and finish it in another, on any device. When you're stopping, say <strong>“checkpoint”</strong> (or “save where we are”). The assistant saves where the work stands: the goal, what's done, decisions and why, open questions, next steps, and exact text worth keeping, like an error message. Later, in any connected app, say <strong>“continue the …”</strong> with a few words of what you were doing.</p>
-      <p>Try it in a conversation you already care about. Say “Use Context to save where we are on the launch plan.” The checkpoint receipt includes a phrase you can use in a fresh chat. Try “Use Context to continue the launch plan” in the same app before connecting a second one.</p>
+      <p>Try it in a chat you already care about. Say “Use Context to save where we are on the launch plan.” Your assistant gives you a line to say next time. Open a new chat in the same app and say “Use Context to continue the launch plan.”</p>
       <p>For an app without Context, open the thread on your <a href="/work">Work</a> page. Read the project brief, edit anything you want to leave out, then choose <strong>Copy brief</strong> and paste it into the new chat. Your edits apply only to the copy.</p>
-      <p>Under <strong>Pinned project facts</strong>, give a constraint a short label such as “Budget” and a value such as “€100”. You can also ask your assistant to pin it when saving a checkpoint. The pin travels with this project. Use shared memory for preferences that apply across your work.</p>
-      <p>On Pro, if a later checkpoint proposes “€150” under the same “Budget” label, the project page shows both values. Choose <strong>Use proposed value</strong> or <strong>Keep current value</strong>. Until you choose, the existing pin stays current. Pro briefs also summarize changes in the latest checkpoint.</p>
+      <p>Under <strong>Facts to stick to</strong>, add a short name such as “Budget” and a fact such as “€100”. You can also ask your assistant to pin it when it saves a checkpoint. Every app that continues this project sees it. Things that are true of all your work belong in your memories.</p>
+      <p>On Pro, if an assistant later wants to change “Budget” to “€150”, the project page shows you both. Choose <strong>Use the new one</strong> or <strong>Keep this one</strong>. Nothing changes until you do. Pro briefs also sum up what changed in the latest checkpoint.</p>
       <p>Each piece of work is a thread on your <a href="/work">Work</a> page, where you can read every checkpoint, mark it done or delete it. A later checkpoint only needs what changed: decisions and exact text from earlier ones are kept. Free keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints of each thread and folds older ones into the thread's summary; Pro keeps the full timeline.</p>
-      <p>Can't remember what a thread was called? Describe it instead: “continue that login bug from last week”. Context looks through everything your threads hold, and on Pro it matches what you mean, not only the words. The Work page has the same search.</p>
+      <p>Can't remember what a thread was called? Describe it instead: “continue that login bug from last week”. Context searches everything you’ve saved. On Pro it also matches what you mean, not only the words you use. The Work page has the same search.</p>
       ${site.source
         ? html`<p>In Claude Code and Codex, a <code>/checkpoint</code> skill and Claude Code hooks can save checkpoints for you: see <a href="${site.source}/tree/main/integrations">integrations</a> in the source code.</p>`
         : ""}
@@ -1575,7 +1728,7 @@ export function docsPage(site: Site): Html {
             <li><strong>Full history:</strong> every edited, merged or forgotten memory is kept, and you can restore any of them from the History page.</li>
             <li><strong>Search by meaning:</strong> your AI apps find memories that match what you mean, not only the words you used. A search for “dinner ideas” finds “Is vegetarian”.</li>
             <li><strong>AI summaries of your work:</strong> long work threads get a short “story so far” and a one-line status, written by AI from their checkpoints, so any app you continue in gets up to speed quickly.</li>
-            <li><strong>Project change review:</strong> compare the latest checkpoint with the previous one and choose which value to keep when an assistant proposes changing a project pin.</li>
+            <li><strong>Project change review:</strong> see what changed since the last checkpoint, and decide whether an assistant may change one of a project’s facts.</li>
             <li><strong>Weekly digest:</strong> every Monday, your Work page sums up the week before: what you worked on and in which apps, what got decided, and which threads have gone quiet.</li>
             <li><strong>Search your work by meaning:</strong> find a thread by describing it, even when it never used those words.</li>
             <li><strong>Automatic cleanup:</strong> once a week, Context suggests combining memories that repeat each other and forgetting ones that are out of date. You approve each change, or let it combine repeats by itself.</li>
@@ -1604,7 +1757,7 @@ export function docsPage(site: Site): Html {
       <pre>curl ${SITE_URL}/api/v1/search?q=travel -H "Authorization: Bearer YOUR_KEY"</pre>
       ${site.source
         ? html`<h2 id="source">Read the code</h2>
-            <p>Don't take our word for how your memories are handled: the code that runs Context is public at <a href="${site.source}">${site.source.replace(/^https:\/\//, "")}</a>, and <a href="/version">/version</a> shows the exact commit running right now. Good places to start:</p>
+            <p>You don’t have to trust us on this. The code that runs Context is public at <a href="${site.source}">${site.source.replace(/^https:\/\//, "")}</a>, and <a href="/version">/version</a> shows the exact commit running right now. Good places to start:</p>
             <ul>
               <li><a href="${site.source}/blob/main/src/mcp.ts"><code>src/mcp.ts</code></a>: everything an AI app can ask Context to do.</li>
               <li><a href="${site.source}/blob/main/src/memories.ts"><code>src/memories.ts</code></a>: how memories are stored, edited and deleted.</li>
@@ -1627,8 +1780,8 @@ export function supportPage(site: Site): Html {
       <h1>Support</h1>
       <p>Email <a href="mailto:${site.email}">${site.email}</a> for help, privacy requests or to report a security issue. We aim to reply within two business days.</p>
       <h2>Common questions</h2>
-      <p><strong>My assistant doesn't use Context.</strong> Check the connector is switched on for the chat, and paste the suggested custom instructions from the Connect page.</p>
-      <p><strong>A memory is wrong.</strong> Edit or forget it on the Memories page, or ask your assistant to update it.</p>
+      <p><strong>My assistant doesn't use Context.</strong> Check that Context is switched on for that chat. Then open the Connect page, pick your app and paste the note into its settings.</p>
+      <p><strong>A memory is wrong.</strong> Change it or forget it on the Memories page, or ask your assistant to update it.</p>
       <p><strong>How do I disconnect an assistant?</strong> Remove the Context connector in that assistant's settings. Deleting your account here also revokes every assistant's access.</p>
       ${site.source
         ? html`<p><strong>Can I see how Context works?</strong> Yes, <a href="${site.source}">the code is open source</a>. Bug reports and ideas are welcome as <a href="${site.source}/issues">GitHub issues</a>; please email us instead about anything to do with your account or your data.</p>`
@@ -1663,7 +1816,7 @@ export function privacyPage(site: Site): Html {
       <p>Only to provide Context: to show you your memories and to give them to the AI assistants you've connected, when they ask. We don't sell your data, use it for advertising, or use it to train AI models.</p>
       <p>On Pro, four features process your data with AI models run by Cloudflare (Workers AI) on our behalf. Search by meaning turns each memory and each work checkpoint into a list of numbers (an embedding) that we store so searches can match meaning. Weekly cleanup sends your memories to a model that suggests repeats and outdated facts. Work summaries send the checkpoints of a work thread to a model that writes a short summary of it, which we store with the thread. The weekly digest sends the checkpoints you saved that week to a model that writes a short account of your week, which we store with your account. None of these is used to train models, embeddings are deleted along with their memories and checkpoints, summaries along with their threads, and digests along with your account.</p>
       <p>On every plan, when you import memories into an account that already has some, we send the imported memories and the ones you already had to the same kind of model, which looks for facts that disagree. We store only which memories disagree and a one-sentence reason, so you can choose which to keep. This isn't used to train models either, and it's deleted along with your account.</p>
-      <h2>Who it's shared with</h2>
+      <h2>Who it’s shared with</h2>
       <ul>
         <li><strong>AI assistants you connect</strong> (for example Claude, ChatGPT, Gemini or Grok) receive memories when they read your Context. What they do with it is governed by their own privacy policies.</li>
         <li><strong>Service providers:</strong> Cloudflare hosts the service, stores the data and runs the AI models behind the import conflict check and Pro search, cleanup, work summaries and weekly digests; Google provides sign-in, and stores your backups in your own Drive if you connect it; Stripe processes Pro payments and receives your email address when you subscribe.</li>
@@ -1777,10 +1930,10 @@ function planSection(a: AccountInfo): Html {
     ? html`<form method="post" action="/billing/portal" style="margin-top:12px"><button>Manage subscription and invoices</button></form>`
     : "";
   if (a.paid) {
-    return html`${a.upgraded ? html`<p class="warn">Welcome to Pro. Thanks for supporting Context!</p>` : ""}
-      <p>You're on <strong>Pro</strong>. Undo anything on the <a href="/history">History</a> page, and your AI apps search your memories by meaning as well as by words.</p>
+    return html`${a.upgraded ? html`<p class="warn">Welcome to Pro, and thank you.</p>` : ""}
+      <p>You're on <strong>Pro</strong>. You can undo any change on the <a href="/history">History</a> page, and your AI apps find memories by meaning, not only by words.</p>
       ${a.bonusDays > 0
-        ? html`<p class="muted">You also have ${a.bonusDays} free days from invites saved. They start if your paid plan ends.</p>`
+        ? html`<p class="muted">You’ve also earned ${a.bonusDays} free days from invites. We’ll use them if your paid plan ends.</p>`
         : ""}
       ${manage}`;
   }
@@ -1793,10 +1946,10 @@ function planSection(a: AccountInfo): Html {
     a.history > 0 && a.historyUntil
       ? html`<p class="warn">${a.history} old version${a.history === 1 ? " is" : "s are"} still kept from before. ${a.history === 1 ? "It" : "They"} will be deleted on ${formatDate(a.historyUntil)} unless you get Pro.</p>`
       : "";
-  return html`${a.upgraded ? html`<p class="warn">Thanks! Your payment is being confirmed. Refresh this page in a few seconds.</p>` : ""}
+  return html`${a.upgraded ? html`<p class="warn">Thanks! We’re confirming your payment. Refresh this page in a few seconds.</p>` : ""}
     <p>You're on the <strong>free plan</strong>.</p>
     ${leftover}
-    ${upgradeButtons(a, "Pro adds the undo button, search by meaning, AI summaries and a weekly digest of your work, weekly cleanup, Google Drive backups and API keys.")}
+    ${upgradeButtons(a, "Pro adds undo, search by meaning, summaries of your work, a weekly tidy-up, Google Drive backups and API keys.")}
     <p class="muted" style="margin-top:12px">Or get Pro free: <a href="/invite">invite a friend</a>.</p>
     ${manage}`;
 }
@@ -1808,13 +1961,13 @@ function proTools(a: AccountInfo): Html {
 function cleanupSettings(a: AccountInfo): Html {
   const c = a.cleanup;
   return html`<h2>Automatic cleanup</h2>
-    <p>Once a week, Context looks for memories that repeat each other or are out of date, and suggests fixes.
+    <p>Once a week, Context looks for memories that repeat each other or are out of date, and asks if you want to fix them.
       ${c.lastRun ? html`Last checked ${formatDate(c.lastRun)}.` : "The first check runs within a day."}
       ${c.pending ? html`<a href="/cleanup">Review ${c.pending} suggestion${c.pending === 1 ? "" : "s"}</a>.` : html`<a href="/cleanup">See cleanup</a>.`}</p>
     <form method="post" action="/cleanup/auto" class="row" style="margin-top:10px">
       <label style="display:flex;gap:8px;align-items:center;font-weight:400">
         <input type="checkbox" name="auto" value="1" ${c.auto ? "checked" : ""} style="width:auto">
-        Merge repeats without asking (you can undo them in History)
+        Combine repeats without asking me (you can undo it in History)
       </label>
       <button class="btn btn-ghost btn-small">Save</button>
     </form>`;
@@ -1871,7 +2024,7 @@ function apiKeySection(a: AccountInfo): Html {
       <input name="name" placeholder="Name, e.g. Claude Code" maxlength="40" required aria-label="Key name" style="flex:1">
       <button class="btn btn-ghost">Create key</button>
     </form>
-    <p class="muted" style="font-size:.85rem;margin-top:8px">Memories a key saves show its name as where they came from.</p>`;
+    <p class="muted" style="font-size:.85rem;margin-top:8px">Memories saved with a key carry that key’s name.</p>`;
 }
 
 const formatDateTime = (iso: string) =>
@@ -1889,7 +2042,7 @@ export function cleanupPage(
       html`<div class="empty">
           ${Crab("sleeping")}
           <h1>${opts.available ? "Cleanup is part of Pro" : "Cleanup isn't set up here"}</h1>
-          <p class="lead">${opts.available ? "Once a week, Context finds memories that repeat or are out of date, and suggests fixes." : "This server has no Workers AI binding."}</p>
+          <p class="lead">${opts.available ? "Once a week, Context finds memories that repeat each other or are out of date, and asks if you want to fix them." : "This server has no Workers AI binding."}</p>
           ${opts.available
             ? html`<div class="row">
                 ${opts.billing ? html`<a class="btn btn-primary" href="/account">See Pro</a>` : ""}
@@ -1915,7 +2068,7 @@ export function cleanupPage(
     "Cleanup",
     html`<h1>Cleanup</h1>
       ${opts.notice ? html`<p class="note">${opts.notice}</p>` : ""}
-      <p class="lead">Memories that repeat each other or look out of date. Anything you change here can be undone from <a href="/history">History</a>.</p>
+      <p class="lead">These memories repeat each other or look out of date. You can undo anything you change here from <a href="/history">History</a>.</p>
       <p class="muted">${opts.lastRun ? html`Last checked ${formatDateTime(opts.lastRun)}.` : "Not checked yet."} Context checks once a week.</p>
       <div class="row" style="margin:14px 0">
         ${opts.canRunNow
@@ -1945,7 +2098,7 @@ export function accountPage(a: AccountInfo, error?: string): Html {
       <p class="muted"><a href="/export/memories.md" download>Download a copy</a> of every memory. (For other apps: <a href="/export/memories.json" download>data file</a>.)</p>
       <h2>Delete account</h2>
       <div class="danger-zone stack">
-        <p class="muted">This deletes everything, stops any payments and disconnects your AI apps. It can't be undone.</p>
+        <p class="muted">This deletes everything, stops any payments and disconnects your AI apps. You can’t undo it.</p>
         ${error ? html`<p class="warn">${error}</p>` : ""}
         <form method="post" action="/account/delete" class="stack" style="max-width:420px">
           <label for="confirm">Type <strong>delete</strong> to confirm</label>
@@ -1967,7 +2120,7 @@ export function historyPage(entries: HistoryEntry[], opts: { plan: Plan; billing
       html`<div class="empty">
           ${Crab("sleeping")}
           <h1>History is part of Pro</h1>
-          <p class="lead">Pro keeps old versions, so you can undo any change.</p>
+          <p class="lead">Pro keeps every old version, so you can undo any change.</p>
           <div class="row">
             ${opts.billing ? html`<a class="btn btn-primary" href="/account">See Pro</a>` : ""}
             <a class="btn btn-ghost" href="/invite">Get it free with invites</a>
@@ -1983,7 +2136,7 @@ export function historyPage(entries: HistoryEntry[], opts: { plan: Plan; billing
         ? html`<p class="lead">Old versions and forgotten memories, newest first.</p>`
         : html`<p class="warn">These were kept from before${opts.historyUntil ? html` and will be deleted on ${formatDate(opts.historyUntil)}` : ""}. <a href="/account">Get Pro</a> to keep and restore them.</p>`}
       ${entries.length === 0
-        ? html`<div class="empty">${Crab("curious")}<p class="lead">Nothing here yet. Old versions show up here when memories change.</p></div>`
+        ? html`<div class="empty">${Crab("curious")}<p class="lead">Nothing here yet. When a memory changes, the old version is kept here.</p></div>`
         : ""}
       ${entries.map(historyCard(pro))}`,
     { signedIn: true, current: "/history" }

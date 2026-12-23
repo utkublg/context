@@ -47,7 +47,7 @@ async function page(userId: string, suffix = "", fields?: Record<string,string>)
 assert.equal((await page("other")).status,404);
 const html = await (await page("owner")).text();
 assert.match(html,/Copy brief/);
-assert.match(html,/Checkpoint proposes: 200 euros/);
+assert.match(html,/One of your AI apps wants to change this to: 200 euros/);
 const accept = {label:"Budget",value:"100 euros",proposal:"200 euros",action:"accept"};
 assert.equal((await page("other","/pins",accept)).status,404);
 assert.equal((await page("owner","/pins",accept)).status,303);

@@ -1144,14 +1144,16 @@ export function importPage(prompt: string): Html {
 export const IMPORT_CHECK_FAILED =
   "Your memories are saved, but we couldn’t check whether any of them disagree with what Context already knew.";
 
-/** `check` is the time of the import when its memories still have to be compared with older ones (POST /import/check). */
-export function importResultPage(saved: number, skipped: string[], limitNote?: string, check?: string): Html {
+/** `repeats` counts the lines left out because Context has them already.
+ *  `check` is the time of the import when its memories still have to be compared with older ones (POST /import/check). */
+export function importResultPage(saved: number, repeats: number, skipped: string[], limitNote?: string, check?: string): Html {
   return layout(
     "Imported",
     html`<div class="empty">
-        ${Crab(saved > 0 ? "happy" : "confused")}
-        <h1>${saved > 0 ? html`Brought in ${saved} memor${saved === 1 ? "y" : "ies"}` : "Nothing was brought in"}</h1>
+        ${Crab(saved || repeats ? "happy" : "confused")}
+        <h1>${saved > 0 ? html`Brought in ${saved} memor${saved === 1 ? "y" : "ies"}` : repeats ? "Nothing new to bring in" : "Nothing was brought in"}</h1>
       </div>
+      ${repeats ? html`<p class="muted" style="margin-top:16px">We left out ${repeats} line${repeats === 1 ? "" : "s"} that Context already has.</p>` : ""}
       ${check ? importCheck(check) : ""}
       ${limitNote ? html`<p class="warn">We couldn’t bring in every line. ${limitNote}</p>` : ""}
       ${skipped.length

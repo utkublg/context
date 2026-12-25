@@ -709,12 +709,26 @@ export function memoriesPage(
         ${opts.invite && !opts.invite.justConnected ? inviteNote(opts.invite) : ""}
       </div>
       </main>
+      <template id="edit-form">${editForm()}</template>
       <script>
         const list = document.getElementById("list");
         const blocks = [...document.querySelectorAll("[data-pick]")];
         const screenBox = document.getElementById("screen-memory");
         const cardsFor = (id) => document.querySelectorAll('.card[data-memory="' + id + '"]');
         const blockFor = (id) => blocks.find((b) => b.dataset.pick === id);
+
+        // Put the edit box in a card, the first time it's opened.
+        function fillEdit(details) {
+          const link = details.querySelector("a");
+          if (!link) return;
+          const card = details.closest(".card");
+          const form = document.importNode(document.getElementById("edit-form").content.firstElementChild, true);
+          form.action = link.href;
+          form.elements.content.textContent = card.querySelector(".memory-text").textContent;
+          form.elements.category.value = card.dataset.category;
+          link.replaceWith(form);
+        }
+        document.querySelectorAll("details.edit[open]").forEach(fillEdit); // opened before this script ran
 
         // Open a memory on the screen: a copy of its card in the list, so both offer the same actions.
         function pick(id, scroll) {
@@ -742,6 +756,7 @@ export function memoriesPage(
           }
           const chip = e.target.closest("[data-show]");
           if (chip) return show(chip.dataset.show);
+          if (e.target.matches("details.edit > summary")) fillEdit(e.target.parentElement);
           // Cancel closes the edit box.
           if (e.target.matches("[data-close]")) e.target.closest("details").open = false;
         });
@@ -808,6 +823,7 @@ export function memoriesPage(
         // Opening the edit box puts the cursor at the end of the text.
         document.addEventListener("toggle", (e) => {
           if (!e.target.matches?.("details.edit") || !e.target.open) return;
+          fillEdit(e.target); // opened by something other than a click, such as find-in-page
           const box = e.target.querySelector("textarea");
           box.focus();
           box.setSelectionRange(box.value.length, box.value.length);
@@ -845,8 +861,32 @@ function inviteNote(invite: InviteNote): Html {
   </div>`;
 }
 
+/** The edit box. The memories page holds it once, without a memory, and its script fills in a copy when a
+ *  card's "Change it" is opened: a form in every card made a long list slow to load. Without JavaScript,
+ *  or before the script is ready, "Change it" leads to a page with the form (/memories/:id/edit). */
+function editForm(m?: Memory): Html {
+  return html`<form class="edit-form stack" method="post" action="${m ? `/memories/${m.id}/edit` : ""}">
+    <textarea name="content" rows="3" required maxlength="500" aria-label="Memory">${m?.content ?? ""}</textarea>
+    <div class="edit-row">
+      <label class="field">Category
+        <select name="category">
+          ${CATEGORIES.map((c) => html`<option value="${c}" ${c === m?.category ? "selected" : ""}>${CATEGORY_LABELS[c]}</option>`)}
+        </select>
+      </label>
+      <div class="row">
+        ${m ? html`<a class="btn btn-ghost btn-small" href="/">Cancel</a>` : html`<button type="button" data-close>Cancel</button>`}
+        <button class="btn-primary">Save</button>
+      </div>
+    </div>
+  </form>`;
+}
+
+export function editMemoryPage(m: Memory): Html {
+  return layout("Change a memory", html`<h1>Change a memory</h1><div class="card"><div class="meta actions">${editForm(m)}</div></div>`, { signedIn: true });
+}
+
 export function memoryCard(m: Memory): Html {
-  return html`<div class="card" data-memory="${m.id}"${m.explicit ? "" : raw(" data-guess")}>
+  return html`<div class="card" data-memory="${m.id}" data-category="${m.category}"${m.explicit ? "" : raw(" data-guess")}>
     <span class="memory-cat">${CATEGORY_LABELS[m.category]}</span>
     <div class="memory-text${m.content.length > 140 ? " long" : ""}">${m.content}</div>
     <div class="meta">
@@ -861,22 +901,7 @@ export function memoryCard(m: Memory): Html {
         : html`<form class="inline" method="post" action="/memories/${m.id}/confirm"><button class="yes">That’s right</button></form>`}
       <details class="edit">
         <summary>Change it</summary>
-        <form class="edit-form" method="post" action="/memories/${m.id}/edit">
-          <textarea name="content" rows="3" required maxlength="500" aria-label="Memory">${m.content}</textarea>
-          <div class="edit-row">
-            <label class="field">Category
-              <select name="category">
-                ${CATEGORIES.map(
-                  (c) => html`<option value="${c}" ${c === m.category ? "selected" : ""}>${CATEGORY_LABELS[c]}</option>`
-                )}
-              </select>
-            </label>
-            <div class="row">
-              <button type="button" data-close>Cancel</button>
-              <button class="btn-primary">Save</button>
-            </div>
-          </div>
-        </form>
+        <a href="/memories/${m.id}/edit">Change it</a>
       </details>
       <form class="inline" method="post" action="/memories/${m.id}/forget"><button>Forget it</button></form>
     </div>

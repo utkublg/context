@@ -48,6 +48,7 @@ import {
   connectPage,
   consentPage,
   docsPage,
+  editMemoryPage,
   errorPage,
   historyPage,
   importPage,
@@ -1005,6 +1006,11 @@ function cardOrRedirect(c: Ctx, memory: Memory | null) {
   if (!isFragment(c)) return c.redirect("/");
   return memory ? c.html(memoryCard(memory)) : c.body(null, 404);
 }
+
+app.get("/memories/:id/edit", async (c) => {
+  const memory = await getActive(c.env.DB, c.get("userId"), c.req.param("id"));
+  return memory ? c.html(editMemoryPage(memory)) : c.html(notFoundPage(true), 404);
+});
 
 // Edits made by the user are, by definition, things the user said.
 app.post("/memories/:id/edit", async (c) => {

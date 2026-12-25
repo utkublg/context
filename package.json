@@ -11,6 +11,7 @@
     "types": "wrangler types",
     "db:migrate:local": "wrangler d1 migrations apply context-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply context-db --remote",
+    "test:home": "esbuild bench/home.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/home.mjs && node --no-warnings .bench/home.mjs",
     "grant-pro": "node scripts/grant-pro.mjs",
     "bench": "esbuild bench/run.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/run.mjs && node --no-warnings .bench/run.mjs",
     "test:handoffs": "esbuild bench/handoffs.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/handoffs.mjs && node .bench/handoffs.mjs"

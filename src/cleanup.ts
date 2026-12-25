@@ -340,9 +340,10 @@ export function validateConflicts(raw: unknown[], batch: Memory[], fresh: Set<st
   return out;
 }
 
-/** Compares just-imported memories with the ones the account already had. Returns how many conflicts it saved. */
-export async function findImportConflicts(env: Env, userId: string, existing: Memory[], imported: Memory[]): Promise<number> {
-  if (!env.AI || !existing.length || !imported.length) return 0;
+/** Compares just-imported memories with the ones the account already had, and saves the conflicts it finds.
+ *  False if the model never answered. */
+export async function findImportConflicts(env: Env, userId: string, existing: Memory[], imported: Memory[]): Promise<boolean> {
+  if (!env.AI) return false;
   const fresh = new Set(imported.map((m) => m.id));
   const batches = conflictBatches(existing, imported);
   if (batches.length > MAX_CONFLICT_CALLS) console.log(`import conflicts: checking ${MAX_CONFLICT_CALLS} of ${batches.length} batches`);
@@ -357,17 +358,37 @@ export async function findImportConflicts(env: Env, userId: string, existing: Me
     if (a.status === "fulfilled") found.push(...validateConflicts(a.value, checked[i], fresh, used));
     else console.error("import conflict check failed", a.reason);
   });
-  const keep = found.slice(0, MAX_CONFLICTS);
-  if (!keep.length) return 0;
+  const answered = !batches.length || answers.some((a) => a.status === "fulfilled");
+  const keep = await stillTrue(env.DB, userId, found.slice(0, MAX_CONFLICTS), [...existing, ...imported]);
+  if (!keep.length) return answered;
   const ts = new Date().toISOString();
+  // A browser resends the request by itself if the connection drops, so the same check can run twice at once:
+  // an imported memory that already is in a conflict isn't added again.
   await env.DB.batch(
     keep.map((s) =>
       env.DB
-        .prepare(`INSERT INTO cleanup_suggestions (id, user_id, kind, memory_ids, content, reason, created_at) VALUES (?, ?, 'conflict', ?, NULL, ?, ?)`)
-        .bind(newId(), userId, JSON.stringify(s.memory_ids), s.reason, ts)
+        .prepare(
+          `INSERT INTO cleanup_suggestions (id, user_id, kind, memory_ids, content, reason, created_at)
+           SELECT ?1, ?2, 'conflict', ?3, NULL, ?4, ?5
+           WHERE NOT EXISTS (SELECT 1 FROM cleanup_suggestions WHERE user_id = ?2 AND kind = 'conflict' AND instr(memory_ids, ?6))`
+        )
+        .bind(newId(), userId, JSON.stringify(s.memory_ids), s.reason, ts, s.memory_ids.find((id) => fresh.has(id))!)
     )
   );
-  return keep.length;
+  return answered;
+}
+
+/** The person can edit or delete memories while the model answers: drops conflicts whose memories no longer say what it read. */
+async function stillTrue<T extends { memory_ids: string[] }>(db: D1Database, userId: string, found: T[], read: Memory[]): Promise<T[]> {
+  if (!found.length) return [];
+  const ids = found.flatMap((s) => s.memory_ids);
+  const { results } = await db
+    .prepare(`SELECT id, content FROM memories WHERE user_id = ? AND status = 'active' AND id IN (${ids.map(() => "?").join(", ")})`)
+    .bind(userId, ...ids)
+    .all<{ id: string; content: string }>();
+  const text = new Map(read.map((m) => [m.id, m.content]));
+  const same = new Set(results.filter((m) => m.content === text.get(m.id)).map((m) => m.id));
+  return found.filter((s) => s.memory_ids.every((id) => same.has(id)));
 }
 
 /** The user picked the memory that's right: the others in the conflict are forgotten. False if it no longer applies. */

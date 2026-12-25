@@ -33,6 +33,20 @@ export async function embed(env: Env, texts: string[]): Promise<number[][]> {
   return out;
 }
 
+/**
+ * Embeds rows with their batches side by side, so a search waits for the slowest batch and not for
+ * their sum. A batch that fails is left for a later search; throws only if none succeeds.
+ */
+export async function embedRows<T>(env: Env, rows: T[], text: (row: T) => string): Promise<{ row: T; vector: number[] }[]> {
+  const batches: T[][] = [];
+  for (let i = 0; i < rows.length; i += EMBED_BATCH) batches.push(rows.slice(i, i + EMBED_BATCH));
+  const results = await Promise.allSettled(batches.map((b) => embed(env, b.map(text))));
+  const failed = results.filter((r) => r.status === "rejected");
+  if (failed.length > 0 && failed.length === batches.length) throw failed[0].reason;
+  if (failed.length > 0) console.error(`embedding failed for ${failed.length} of ${batches.length} batches`, failed[0].reason);
+  return results.flatMap((r, i) => (r.status === "fulfilled" ? r.value.map((vector, j) => ({ row: batches[i][j], vector })) : []));
+}
+
 export function cosine(a: number[], b: number[]): number {
   let dot = 0, na = 0, nb = 0;
   for (let i = 0; i < a.length; i++) {
@@ -48,11 +62,12 @@ export async function embedMissing(env: Env, userId: string, memories: Memory[])
   const missing = memories.filter((m) => m.embedded_with !== EMBED_MODEL).slice(0, EMBED_PER_REQUEST);
   const fresh = new Map<string, number[]>();
   if (missing.length === 0) return fresh;
-  const vectors = await embed(env, missing.map(embedText));
-  missing.forEach((m, i) => fresh.set(m.id, vectors[i]));
-  await env.VECTORS!.upsert(missing.map((m, i) => ({ id: m.id, values: vectors[i], metadata: { user_id: userId } })));
+  const done = await embedRows(env, missing, embedText);
+  for (const { row, vector } of done) fresh.set(row.id, vector);
+  // Saved before the search answers, so the next search doesn't embed (and pay for) the same memories again.
+  await env.VECTORS!.upsert(done.map(({ row, vector }) => ({ id: row.id, values: vector, metadata: { user_id: userId } })));
   // D1 takes at most 100 bound parameters per statement.
-  const ids = missing.map((m) => m.id);
+  const ids = done.map(({ row }) => row.id);
   const stmts: D1PreparedStatement[] = [];
   for (let i = 0; i < ids.length; i += 90) {
     const chunk = ids.slice(i, i + 90);
@@ -70,12 +85,13 @@ export async function embedMissing(env: Env, userId: string, memories: Memory[])
 
 /** Memory ids with their similarity to the query, best first, above MIN_SIMILARITY. */
 export async function vectorMatches(env: Env, userId: string, memories: Memory[], query: string): Promise<{ id: string; score: number }[]> {
-  const [[q], fresh] = await Promise.all([embed(env, [query]), embedMissing(env, userId, memories)]);
-  const res = await env.VECTORS!.query(q, { topK: 50, filter: { user_id: userId } });
+  // The query goes first: if Workers AI is down, no batch of the backlog is tried.
+  const [q] = await embed(env, [query]);
+  const [{ matches }, fresh] = await Promise.all([env.VECTORS!.query(q, { topK: 50, filter: { user_id: userId } }), embedMissing(env, userId, memories)]);
   const active = new Set(memories.map((m) => m.id));
   const scores = new Map<string, number>();
   // Vectorize can still hold vectors of memories that changed since; only active ones count.
-  for (const m of res.matches) if (active.has(m.id) && !fresh.has(m.id)) scores.set(m.id, m.score);
+  for (const m of matches) if (active.has(m.id) && !fresh.has(m.id)) scores.set(m.id, m.score);
   for (const [id, v] of fresh) scores.set(id, cosine(q, v));
   return [...scores]
     .filter(([, s]) => s >= MIN_SIMILARITY)

@@ -284,9 +284,36 @@ export async function mergeMemories(
 
   const ts = now();
   const keepHistory = (await getPlan(db, userId)) === "pro";
+  const memory = mergedMemory(userId, olds, merged, editor, keepHistory, ts);
+  if (!keepHistory) {
+    await db.batch([insertStmt(db)(memory), ...hardDelete(db, userId, unique)]);
+    return { memory, replaced: olds };
+  }
+  // Insert first: superseded_by is a foreign key to the new row.
+  await db.batch([
+    insertStmt(db)(memory),
+    db
+      .prepare(
+        `UPDATE memories SET status = 'superseded', superseded_by = ?, updated_at = ?
+         WHERE user_id = ? AND status = 'active' AND id IN (${placeholders})`
+      )
+      .bind(memory.id, ts, userId, ...unique)
+  ]);
+  return { memory, replaced: olds };
+}
+
+/** The memory that several others become when they are merged. */
+export function mergedMemory(
+  userId: string,
+  olds: Memory[],
+  merged: { content: string; category?: Category; explicit?: boolean },
+  editor: string,
+  keepHistory: boolean,
+  ts: string
+): Memory {
   // If the user ever stated any of these, the merged fact counts as stated.
   const explicit = merged.explicit ?? olds.some((m) => m.explicit === 1);
-  const memory: Memory = {
+  return {
     id: newId(),
     user_id: userId,
     content: merged.content.trim(),
@@ -303,21 +330,31 @@ export async function mergeMemories(
     created_at: ts,
     updated_at: ts
   };
-  if (!keepHistory) {
-    await db.batch([insertStmt(db)(memory), ...hardDelete(db, userId, unique)]);
-    return { memory, replaced: olds };
-  }
-  // Insert first: superseded_by is a foreign key to the new row.
-  await db.batch([
-    insertStmt(db)(memory),
+}
+
+/**
+ * The writes of one merge that keeps history, for a batch with others. The first adds the merged memory,
+ * but only if every original is still exactly as it was read and the suggestion is still pending; the
+ * second does nothing unless it did. So a merge happens completely or not at all, whatever else is going on.
+ */
+export function guardedMerge(db: D1Database, memory: Memory, olds: Memory[], suggestionId: string): D1PreparedStatement[] {
+  // As JSON, because D1 takes at most 100 parameters per statement.
+  const read = JSON.stringify(olds.map((m) => [m.id, m.updated_at]));
+  const unchanged = `(SELECT COUNT(*) FROM json_each(?) o CROSS JOIN memories m ON m.id = o.value ->> 0
+    WHERE m.user_id = ? AND m.status = 'active' AND m.updated_at = o.value ->> 1) = ?`;
+  const pending = `EXISTS (SELECT 1 FROM cleanup_suggestions WHERE id = ? AND user_id = ? AND status = 'pending')`;
+  return [
+    // Insert first: superseded_by is a foreign key to the new row.
+    insertStmt(db, `${unchanged} AND ${pending}`, [read, memory.user_id, olds.length, suggestionId, memory.user_id])(memory),
+    // The "+" keeps SQLite on the primary key; it would otherwise go through all active memories.
     db
       .prepare(
-        `UPDATE memories SET status = 'superseded', superseded_by = ?, updated_at = ?
-         WHERE user_id = ? AND status = 'active' AND id IN (${placeholders})`
+        `UPDATE memories SET status = 'superseded', superseded_by = ?1, updated_at = ?2
+         WHERE id IN (SELECT value ->> 0 FROM json_each(?3)) AND +user_id = ?4 AND +status = 'active'
+           AND EXISTS (SELECT 1 FROM memories WHERE id = ?1)`
       )
-      .bind(memory.id, ts, userId, ...unique)
-  ]);
-  return { memory, replaced: olds };
+      .bind(memory.id, memory.updated_at, read, memory.user_id)
+  ];
 }
 
 /** Pro moves the memory to its forgotten history, where it can be restored; free deletes it. */
@@ -450,11 +487,11 @@ export async function confirmMemory(db: D1Database, userId: string, id: string):
   return res.meta.changes > 0;
 }
 
-const insertStmt = (db: D1Database) => (m: Memory) =>
+const insertStmt = (db: D1Database, onlyIf = "", args: unknown[] = []) => (m: Memory) =>
   db
     .prepare(
       `INSERT INTO memories (id, user_id, content, category, source, edited_by, explicit, confidence, status, supersedes_id, learned_on, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       ${onlyIf ? `SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${onlyIf}` : `VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`}`
     )
     .bind(
       m.id,
@@ -469,7 +506,8 @@ const insertStmt = (db: D1Database) => (m: Memory) =>
       m.supersedes_id,
       m.learned_on ?? null,
       m.created_at,
-      m.updated_at
+      m.updated_at,
+      ...args
     );
 
 // --- Search -----------------------------------------------------------------

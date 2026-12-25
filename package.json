@@ -8,6 +8,7 @@
     "dev": "wrangler dev",
     "deploy": "sh scripts/deploy.sh",
     "typecheck": "tsc --noEmit",
+    "test:digests": "esbuild bench/digests.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/digests.mjs && node --no-warnings .bench/digests.mjs",
     "types": "wrangler types",
     "db:migrate:local": "wrangler d1 migrations apply context-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply context-db --remote",

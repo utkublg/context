@@ -883,8 +883,15 @@ export function memoryCard(m: Memory): Html {
   </div>`;
 }
 
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+// Shared, as building a formatter costs far more than using one and a page can show thousands of dates.
+// The first page with a date makes it, so other requests don't wait for it when the Worker starts.
+let dayFormat: Intl.DateTimeFormat | undefined;
+const formatDate = (iso: string) => {
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return "Invalid Date"; // format() throws on one
+  dayFormat ??= new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  return dayFormat.format(date);
+};
 
 // --- Work threads -----------------------------------------------------------------
 // Ongoing work that assistants checkpoint and resume across apps (src/threads.ts).

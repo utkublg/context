@@ -81,6 +81,9 @@
 		// STRIPE_SECRET_KEY secret are set. See README "Billing".
 		"STRIPE_PRICE_MONTHLY": "price_1Uaax3Ewvme93ebbqioSeb9W",
 		"STRIPE_PRICE_YEARLY": "price_1Uaax2Ewvme93ebbYIv0ev6c",
+		// Requests to Google one hourly backup run may make. Workers Free allows 50 per run, which is
+		// 6 to 9 backups; on Workers Paid set it to 10000, which is about 600.
+		"BACKUP_SUBREQUESTS": "50",
 		// Public repository of this code, linked from the footer and /version.
 		"SOURCE_URL": "https://github.com/utkublg/context",
 		// Comma-separated emails that can open the private /stats page.

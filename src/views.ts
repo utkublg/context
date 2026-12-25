@@ -2,7 +2,7 @@ import { projectBrief, latestChanges, type ProjectFact, type handoffStats } from
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import type { AuthRequest, ClientInfo } from "@cloudflare/workers-oauth-provider";
-import { CATEGORIES, CATEGORY_LABELS, MAX_ACTIVE, MAX_TOTAL_ROWS, type HistoryEntry, type Memory, type Plan } from "./memories";
+import { CATEGORIES, CATEGORY_LABELS, MAX_ACTIVE, MAX_TOTAL_ROWS, type Category, type HistoryEntry, type Memory, type Plan } from "./memories";
 import { PRO_PRICE_LABEL } from "./stripe";
 import { MAX_REFERRAL_REWARDS, type ReferralStats } from "./referrals";
 import { crab, crabMark, type Mood } from "./crab";
@@ -560,8 +560,45 @@ export interface HomeExtras {
   apps: SetupProgress["apps"];
 }
 
-/** The card shows this many blocks at most; the list under it always has every memory. */
+/** The card shows this many blocks at most; the list under it has the others. */
 const MAX_BLOCKS = 36;
+
+/** Up to this many memories, the page has them all. A longer list comes in parts. */
+export const FULL_LIST = 500;
+const FIRST_PART = 10;
+export const NEXT_PART = 50;
+
+/** One stretch of a list that comes in parts: what the user said, or what an AI guessed, in one category.
+ *  They stay apart, in the order of the full list, so that the "AI guessed" filter has its first ones too. */
+export interface ListRun {
+  category: Category;
+  guess: boolean;
+  query: string;
+}
+
+const listItem = (m: Memory) => html`<div id="m-${m.id}">${memoryCard(m)}</div>`;
+
+/** A part of a run, and a link to the next one. The link counts from the end of the run: memories that were
+ *  changed, forgotten or added since are at the start or gone, so the next part can't skip any. */
+export function listPart(run: Memory[], left: number, size: number, of: ListRun): Html {
+  const start = Math.max(0, run.length - left);
+  const rest = run.length - start - size;
+  const next = new URLSearchParams({ category: of.category, left: String(rest), ...(of.guess && { guess: "1" }), ...(of.query && { q: of.query }) });
+  return html`${run.slice(start, start + size).map(listItem)}${rest > 0
+    ? html`<p class="show-more"${of.guess ? raw(" data-guess") : ""}><a class="btn btn-ghost btn-small" href="/memories/list?${next.toString()}">Show more<span class="vh"> ${of.guess ? "guesses " : ""}from ${CATEGORY_LABELS[of.category]}</span></a></p>`
+    : ""}`;
+}
+
+/** The next part as a page of its own, for when "Show more" is used without JavaScript. */
+export function listPage(part: Html, of: ListRun): Html {
+  return layout(
+    CATEGORY_LABELS[of.category],
+    html`<h1>${CATEGORY_LABELS[of.category]}</h1>
+      <p class="muted"><a href="/${of.query ? `?${new URLSearchParams({ q: of.query })}` : ""}">Back to ${of.query ? "the search" : "all your memories"}</a></p>
+      <div id="list">${part}</div>`,
+    { signedIn: true }
+  );
+}
 
 const listNames = (names: string[]) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
 
@@ -658,12 +695,19 @@ export function memoriesPage(
   const shown = newest.length > MAX_BLOCKS ? newest.slice(0, MAX_BLOCKS - 1) : newest;
   // Open on a guess when there is one: checking guesses is the most useful thing to do here.
   const selected = shown.find((m) => !m.explicit) ?? shown[0];
+  // The first part of each run always covers the blocks: they're the newest memories, and runs start with the newest.
+  const firstParts = (category: Category, items: Memory[]) =>
+    [false, true].map((guess) => {
+      const run = items.filter((m) => !m.explicit === guess);
+      const blocks = run.reduce((n, m, i) => (shown.includes(m) ? i + 1 : n), 0);
+      return listPart(run, run.length, Math.max(FIRST_PART, blocks), { category, guess, query });
+    });
   const used = CATEGORIES.filter((cat) => memories.some((m) => m.category === cat));
   const sections = used.map((cat) => {
     const items = memories.filter((m) => m.category === cat);
     return html`<section><details class="category" data-category="${cat}" open>
       <summary><h2>${CATEGORY_LABELS[cat]} <small>${items.length}</small></h2></summary>
-      ${items.map((m) => html`<div id="m-${m.id}">${memoryCard(m)}</div>`)}
+      ${memories.length > FULL_LIST ? firstParts(cat, items) : items.map(listItem)}
     </details></section>`;
   });
   const appNames = [...new Set((opts.extras?.apps ?? []).map((a) => a.app))];
@@ -756,6 +800,8 @@ export function memoriesPage(
           }
           const chip = e.target.closest("[data-show]");
           if (chip) return show(chip.dataset.show);
+          const more = e.target.closest(".show-more a");
+          if (more && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); return showMore(more.parentElement); }
           if (e.target.matches("details.edit > summary")) fillEdit(e.target.parentElement);
           // Cancel closes the edit box.
           if (e.target.matches("[data-close]")) e.target.closest("details").open = false;
@@ -769,7 +815,7 @@ export function memoriesPage(
           const matches = (category, guess) => kind === "all" || (kind === "guess" ? guess : category === kind);
           list.querySelectorAll("details.category").forEach((d) => {
             let left = 0;
-            d.querySelectorAll(".card").forEach((c) => {
+            d.querySelectorAll(".card, .show-more").forEach((c) => {
               const on = matches(d.dataset.category, c.hasAttribute("data-guess"));
               c.hidden = !on;
               if (on) left++;
@@ -777,8 +823,61 @@ export function memoriesPage(
             d.closest("section").hidden = !left;
           });
           // Dealt with the last one of this kind? Go back to the full list, not an empty page.
-          if (kind !== "all" && !list.querySelector("section:not([hidden]) .card:not([hidden])")) show("all");
+          if (kind !== "all" && !list.querySelector("section:not([hidden]) :is(.card, .show-more):not([hidden])")) show("all");
         }
+
+        // A long list comes in parts: the next one loads when "Show more" gets near the screen, or on a click.
+        const near = new IntersectionObserver((seen) => seen.forEach((s) => s.isIntersecting && showMore(s.target)), { rootMargin: "0px 0px 1500px" });
+        list.querySelectorAll(".show-more").forEach((p) => near.observe(p));
+        async function showMore(p) {
+          if (p.dataset.loading) return;
+          p.dataset.loading = "1";
+          const link = p.querySelector("a");
+          link.textContent = "Loading…";
+          try {
+            const res = await fetch(link.href, { headers: { "X-Fragment": "1" }, signal: AbortSignal.timeout?.(20000) });
+            if (!res.ok || res.redirected) throw new Error(res.status);
+            const part = document.createRange().createContextualFragment(await res.text());
+            part.querySelectorAll("[id]").forEach((m) => document.getElementById(m.id) && m.remove());
+            const card = document.activeElement === link && part.querySelector(".card");
+            const next = part.querySelector(".show-more");
+            // Without scroll anchoring (Safari), keep the page still if the new cards go in above the screen.
+            const page = document.documentElement;
+            const height = p.getBoundingClientRect().bottom < 0 && !CSS.supports("overflow-anchor", "auto") && page.scrollHeight;
+            p.replaceWith(part);
+            if (height) scrollBy({ top: page.scrollHeight - height, behavior: "instant" });
+            if (next) near.observe(next);
+            if (showing !== "all") show(showing);
+            // The link had the focus: go on from the first new memory.
+            if (card) {
+              card.tabIndex = -1;
+              card.focus({ preventScroll: true });
+            }
+          } catch {
+            delete p.dataset.loading;
+            p.setAttribute("role", "alert");
+            link.textContent = "Couldn’t load more. Try again";
+          }
+        }
+
+        // A link to a memory further down a list that comes in parts: bring that one in.
+        async function reveal() {
+          const id = location.hash.match(/^#m-([A-Za-z0-9_-]+)$/)?.[1];
+          if (!id || document.getElementById("m-" + id) || !list.querySelector(".show-more")) return;
+          const res = await fetch("/memories/" + id, { headers: { "X-Fragment": "1" } });
+          if (!res.ok || res.redirected) return;
+          const item = document.createElement("div");
+          item.id = "m-" + id;
+          item.innerHTML = await res.text();
+          const card = item.firstElementChild;
+          const section = list.querySelector('details[data-category="' + card.dataset.category + '"]');
+          if (!section || document.getElementById(item.id)) return;
+          section.querySelector(".show-more" + (card.matches("[data-guess]") ? "[data-guess]" : ":not([data-guess])"))?.before(item);
+          section.open = true;
+          item.scrollIntoView({ behavior: "instant" });
+        }
+        reveal();
+        addEventListener("hashchange", reveal);
 
         // Send card actions in the background so the page doesn't reload and lose your scroll position.
         // Without JavaScript the forms still work as normal posts.
@@ -794,9 +893,8 @@ export function memoriesPage(
           if (res.status === 204) {
             const section = list.querySelector('.card[data-memory="' + id + '"]')?.closest("section");
             cardsFor(id).forEach((c) => c.remove());
-            const left = section?.querySelectorAll(".card").length;
-            if (section && !left) section.remove();
-            else if (section) section.querySelector("summary small").textContent = left;
+            const total = section?.querySelector("summary small");
+            if (section && !--total.textContent) section.remove();
             if (showing !== "all") show(showing);
             const count = document.getElementById("count");
             count.textContent = Number(count.textContent) - 1;

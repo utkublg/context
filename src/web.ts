@@ -55,8 +55,11 @@ import {
   importResultPage,
   invitePage,
   landingPage,
+  listPage,
+  listPart,
   memoriesPage,
   memoryCard,
+  NEXT_PART,
   notFoundPage,
   threadPage,
   threadsPage,
@@ -1006,6 +1009,20 @@ function cardOrRedirect(c: Ctx, memory: Memory | null) {
   if (!isFragment(c)) return c.redirect("/");
   return memory ? c.html(memoryCard(memory)) : c.body(null, 404);
 }
+
+// The next part of a long list, linked from the memories page (views.ts: listPart).
+app.get("/memories/list", async (c) => {
+  const category = c.req.query("category") as Category;
+  if (!CATEGORIES.includes(category)) return c.redirect("/");
+  const of = { category, guess: c.req.query("guess") === "1", query: (c.req.query("q") ?? "").trim().slice(0, 200) };
+  const run = filterMemories(await listActive(c.env.DB, c.get("userId"), category), of.query).filter((m) => !m.explicit === of.guess);
+  const part = listPart(run, Number(c.req.query("left")) || 0, NEXT_PART, of);
+  c.header("Cache-Control", "no-store"); // the same address gives a page or only the part
+  return c.html(isFragment(c) ? part : listPage(part, of));
+});
+
+// One card, for a link to a memory (/#m-<id>) that isn't in the part of the list on the page.
+app.get("/memories/:id", async (c) => cardOrRedirect(c, await getActive(c.env.DB, c.get("userId"), c.req.param("id"))));
 
 app.get("/memories/:id/edit", async (c) => {
   const memory = await getActive(c.env.DB, c.get("userId"), c.req.param("id"));

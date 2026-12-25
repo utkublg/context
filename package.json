@@ -13,6 +13,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply context-db --remote",
     "grant-pro": "node scripts/grant-pro.mjs",
     "bench": "esbuild bench/run.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/run.mjs && node --no-warnings .bench/run.mjs",
+    "test:search-timeout": "esbuild bench/search-timeout.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/search-timeout.mjs && node --no-warnings .bench/search-timeout.mjs",
     "test:handoffs": "esbuild bench/handoffs.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/handoffs.mjs && node .bench/handoffs.mjs"
   },
   "dependencies": {

@@ -192,15 +192,21 @@ export async function pendingSuggestions(
   which: "cleanup" | "conflicts" | "all" = "cleanup"
 ): Promise<SuggestionView[]> {
   const kinds = which === "all" ? "" : which === "conflicts" ? "AND kind = 'conflict'" : "AND kind != 'conflict'";
-  const [{ results }, memories] = await Promise.all([
+  const pending = `FROM cleanup_suggestions WHERE user_id = ?1 AND status = 'pending' ${kinds}`;
+  const [{ results }, { results: memories }] = await Promise.all([
     db
-      .prepare(
-        `SELECT id, kind, memory_ids, content, reason, created_at FROM cleanup_suggestions
-         WHERE user_id = ? AND status = 'pending' ${kinds} ORDER BY kind, created_at`
-      )
+      .prepare(`SELECT id, kind, memory_ids, content, reason, created_at ${pending} ORDER BY kind, created_at`)
       .bind(userId)
       .all<Omit<Suggestion, "memory_ids"> & { memory_ids: string }>(),
-    listActive(db, userId)
+    // Only the memories they name, as every signed-in home page asks. The plus signs make SQLite
+    // look those up by id instead of going through all of the account's memories.
+    db
+      .prepare(
+        `SELECT * FROM memories WHERE +user_id = ?1 AND +status = 'active'
+         AND id IN (SELECT j.value FROM (SELECT memory_ids ${pending}) s, json_each(s.memory_ids) j)`
+      )
+      .bind(userId)
+      .all<Memory>()
   ]);
   const byId = new Map(memories.map((m) => [m.id, m]));
   // A memory that changed since the pass makes its suggestion out of date; it's just not shown.

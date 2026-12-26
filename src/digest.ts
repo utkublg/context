@@ -9,7 +9,8 @@ import { PLAN_SQL } from "./memories";
 import { renderCheckpoint, scrubSecrets, type CheckpointBody, type Thread } from "./threads";
 
 const DIGEST_MODEL = CLEANUP_MODEL;
-/** Digests written per hourly run. Each is one model call. */
+/** Digests written per hourly run. Each is one model call. With more accounts than a week of runs
+ *  can cover, they take turns: see runDigests. */
 const USERS_PER_RUN = 10;
 /** Threads a digest covers, most checkpoints first. */
 const MAX_THREADS = 12;
@@ -17,6 +18,8 @@ const MAX_THREADS = 12;
 const STALLED_LOOKBACK_DAYS = 21;
 const MAX_STALLED = 5;
 const INPUT_CHARS = 30_000;
+/** A model call that hasn't answered by then counts as failed, so it can't hold up everyone else. */
+const MODEL_TIMEOUT_MS = 120_000;
 const DAY_MS = 86_400_000;
 
 export interface DigestThread {
@@ -156,7 +159,9 @@ export function validDigest(raw: unknown, n: number): { overview: string; decisi
 }
 
 async function askModel(env: Env, input: string): Promise<unknown> {
-  const res = (await env.AI!.run(DIGEST_MODEL as any, {
+  let timer = 0;
+  const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("the model didn't answer in time")), MODEL_TIMEOUT_MS)));
+  const call = env.AI!.run(DIGEST_MODEL as any, {
     messages: [
       { role: "system", content: PROMPT },
       { role: "user", content: input }
@@ -164,7 +169,8 @@ async function askModel(env: Env, input: string): Promise<unknown> {
     response_format: { type: "json_schema", json_schema: SCHEMA },
     max_tokens: 900,
     temperature: 0.2
-  } as any)) as { response?: unknown };
+  } as any);
+  const res = (await Promise.race([call, timeout]).finally(() => clearTimeout(timer))) as { response?: unknown };
   return typeof res.response === "string" ? JSON.parse(res.response) : res.response;
 }
 
@@ -200,17 +206,20 @@ export async function buildDigest(env: Env, userId: string, week: string): Promi
   };
 }
 
-/** Hourly cron: last week's digest for Pro accounts that saved checkpoints in it and have none yet. */
+/** Hourly cron: last week's digest for Pro accounts that saved checkpoints in it and have none yet,
+ *  those that have gone longest without one first. */
 export async function runDigests(env: Env, now = new Date()): Promise<void> {
   const week = digestWeek(now);
+  // Sorted first (LIMIT -1 keeps SQLite from merging the two steps), so the search through checkpoints
+  // stops once enough accounts are found.
   const { results } = await env.DB.prepare(
-    `SELECT DISTINCT c.user_id FROM checkpoints c
-     WHERE c.created_at >= ? AND c.created_at < ?
-       AND (SELECT ${PLAN_SQL} FROM users WHERE users.id = c.user_id) = 'pro'
-       AND NOT EXISTS (SELECT 1 FROM digests d WHERE d.user_id = c.user_id AND d.week = ?)
+    `SELECT q.id AS user_id FROM (SELECT id, (SELECT MAX(week) FROM digests WHERE user_id = users.id) AS last FROM users
+                                  WHERE ${PLAN_SQL} = 'pro' AND NOT EXISTS (SELECT 1 FROM digests WHERE user_id = users.id AND week = ?)
+                                  ORDER BY last, id LIMIT -1) q
+     WHERE EXISTS (SELECT 1 FROM checkpoints c WHERE c.user_id = q.id AND c.created_at >= ? AND c.created_at < ?)
      LIMIT ?`
   )
-    .bind(iso(week), iso(week, 7), week, USERS_PER_RUN)
+    .bind(week, iso(week), iso(week, 7), USERS_PER_RUN)
     .all<{ user_id: string }>();
   for (const { user_id } of results) {
     try {

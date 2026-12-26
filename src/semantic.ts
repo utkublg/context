@@ -25,8 +25,6 @@ export const MIN_SIMILARITY = 0.5;
  * assistant that is waiting to answer shouldn't wait much longer for them.
  */
 export const MEANING_BUDGET_MS = 2_000;
-/** The part of the budget kept for saving new vectors and asking Vectorize, after embedding a backlog. */
-export const AFTER_EMBED_MS = 500;
 const RRF_K = 60;
 
 export const semanticAvailable = (env: Pick<Env, "AI" | "VECTORS">): boolean => !!env.AI && !!env.VECTORS;
@@ -51,19 +49,28 @@ export async function withinBudget<T>(step: (deadline: number) => Promise<T>): P
   }
 }
 
-/** Embeds texts in order. Starts no further batch that would likely end after `until`, so it can return fewer vectors than texts. */
-export async function embed(env: Env, texts: string[], until = Infinity): Promise<number[][]> {
+export async function embed(env: Env, texts: string[]): Promise<number[][]> {
   const out: number[][] = [];
-  let slowest = 0;
   for (let i = 0; i < texts.length; i += EMBED_BATCH) {
-    const started = Date.now();
-    if (i > 0 && started + slowest > until) break;
     const res = (await env.AI!.run(EMBED_MODEL as any, { text: texts.slice(i, i + EMBED_BATCH) })) as { data?: number[][] };
     if (!res.data || res.data.length !== Math.min(EMBED_BATCH, texts.length - i)) throw new Error("Embedding failed");
     out.push(...res.data);
-    slowest = Math.max(slowest, Date.now() - started);
   }
   return out;
+}
+
+/**
+ * Embeds rows with their batches side by side, so a search waits for the slowest batch and not for
+ * their sum. A batch that fails is left for a later search; throws only if none succeeds.
+ */
+export async function embedRows<T>(env: Env, rows: T[], text: (row: T) => string): Promise<{ row: T; vector: number[] }[]> {
+  const batches: T[][] = [];
+  for (let i = 0; i < rows.length; i += EMBED_BATCH) batches.push(rows.slice(i, i + EMBED_BATCH));
+  const results = await Promise.allSettled(batches.map((b) => embed(env, b.map(text))));
+  const failed = results.filter((r) => r.status === "rejected");
+  if (failed.length > 0 && failed.length === batches.length) throw failed[0].reason;
+  if (failed.length > 0) console.error(`embedding failed for ${failed.length} of ${batches.length} batches`, failed[0].reason);
+  return results.flatMap((r, i) => (r.status === "fulfilled" ? r.value.map((vector, j) => ({ row: batches[i][j], vector })) : []));
 }
 
 export function cosine(a: number[], b: number[]): number {
@@ -76,19 +83,19 @@ export function cosine(a: number[], b: number[]): number {
   return na && nb ? dot / Math.sqrt(na * nb) : 0;
 }
 
-/** Embeds active memories that have no vector for the current model yet, as many as fit before `deadline`. Returns the new vectors. */
+/** Embeds active memories that have no vector for the current model yet. Saves none after `deadline`. Returns the new vectors. */
 export async function embedMissing(env: Env, userId: string, memories: Memory[], deadline = Infinity): Promise<Map<string, number[]>> {
   const todo = memories.filter((m) => m.embedded_with !== EMBED_MODEL).slice(0, EMBED_PER_REQUEST);
   const fresh = new Map<string, number[]>();
   if (todo.length === 0) return fresh;
-  const vectors = await embed(env, todo.map(embedText), deadline - AFTER_EMBED_MS);
+  const done = await embedRows(env, todo, embedText);
   // Too late: the search has answered. A memory may have changed since, so a later search embeds it.
   if (Date.now() >= deadline) return fresh;
-  const missing = todo.slice(0, vectors.length);
-  missing.forEach((m, i) => fresh.set(m.id, vectors[i]));
-  await env.VECTORS!.upsert(missing.map((m, i) => ({ id: m.id, values: vectors[i], metadata: { user_id: userId } })));
+  for (const { row, vector } of done) fresh.set(row.id, vector);
+  // Saved before the search answers, so the next search doesn't embed (and pay for) the same memories again.
+  await env.VECTORS!.upsert(done.map(({ row, vector }) => ({ id: row.id, values: vector, metadata: { user_id: userId } })));
   // D1 takes at most 100 bound parameters per statement.
-  const ids = missing.map((m) => m.id);
+  const ids = done.map(({ row }) => row.id);
   const stmts: D1PreparedStatement[] = [];
   for (let i = 0; i < ids.length; i += 90) {
     const chunk = ids.slice(i, i + 90);
@@ -106,12 +113,13 @@ export async function embedMissing(env: Env, userId: string, memories: Memory[],
 
 /** Memory ids with their similarity to the query, best first, above MIN_SIMILARITY. */
 export async function vectorMatches(env: Env, userId: string, memories: Memory[], query: string, deadline = Infinity): Promise<{ id: string; score: number }[]> {
-  const [[q], fresh] = await Promise.all([embed(env, [query]), embedMissing(env, userId, memories, deadline)]);
-  const res = await env.VECTORS!.query(q, { topK: 50, filter: { user_id: userId } });
+  // The query goes first: if Workers AI is down, no batch of the backlog is tried.
+  const [q] = await embed(env, [query]);
+  const [{ matches }, fresh] = await Promise.all([env.VECTORS!.query(q, { topK: 50, filter: { user_id: userId } }), embedMissing(env, userId, memories, deadline)]);
   const active = new Set(memories.map((m) => m.id));
   const scores = new Map<string, number>();
   // Vectorize can still hold vectors of memories that changed since; only active ones count.
-  for (const m of res.matches) if (active.has(m.id) && !fresh.has(m.id)) scores.set(m.id, m.score);
+  for (const m of matches) if (active.has(m.id) && !fresh.has(m.id)) scores.set(m.id, m.score);
   for (const [id, v] of fresh) scores.set(id, cosine(q, v));
   return [...scores]
     .filter(([, s]) => s >= MIN_SIMILARITY)

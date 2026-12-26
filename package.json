@@ -20,7 +20,8 @@
     "test:handoffs": "esbuild bench/handoffs.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/handoffs.mjs && node .bench/handoffs.mjs",
     "test:jobs": "esbuild bench/jobs.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/jobs.mjs && node --no-warnings .bench/jobs.mjs",
     "test:cleanup": "esbuild bench/cleanup.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/cleanup.mjs && node .bench/cleanup.mjs",
-    "test:import": "esbuild bench/import.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/import.mjs && node .bench/import.mjs"
+    "test:import": "esbuild bench/import.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/import.mjs && node .bench/import.mjs",
+    "test:search-timeout": "esbuild bench/search-timeout.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/search-timeout.mjs && node --no-warnings .bench/search-timeout.mjs"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.1.0",

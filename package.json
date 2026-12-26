@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "types": "wrangler types",
     "db:migrate:local": "wrangler d1 migrations apply context-db --local",
+    "test:active-users": "esbuild bench/active-users.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/active-users.mjs && node --no-warnings .bench/active-users.mjs",
     "db:migrate:remote": "wrangler d1 migrations apply context-db --remote",
     "grant-pro": "node scripts/grant-pro.mjs",
     "bench": "esbuild bench/run.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/run.mjs && node --no-warnings .bench/run.mjs",

@@ -9,6 +9,7 @@
     "deploy": "sh scripts/deploy.sh",
     "typecheck": "tsc --noEmit",
     "types": "wrangler types",
+    "test:prune": "esbuild bench/prune.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/prune.mjs && node --no-warnings .bench/prune.mjs",
     "db:migrate:local": "wrangler d1 migrations apply context-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply context-db --remote",
     "grant-pro": "node scripts/grant-pro.mjs",

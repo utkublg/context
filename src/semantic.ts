@@ -110,6 +110,20 @@ export async function hybridSearch(env: Env, userId: string, memories: Memory[],
 }
 
 /**
+ * Selects the rows of free accounts that match `where`. Goes from one account that has such rows to
+ * the next (the smallest user_id above the last one), which reads one row per account from the
+ * partial indexes of migration 0018. Other rows and other accounts are not read.
+ */
+const freeAccountVectors = (table: "memories" | "checkpoints", where: string) =>
+  `WITH RECURSIVE accounts(id) AS (
+     SELECT MIN(user_id) FROM ${table} WHERE ${where}
+     UNION ALL
+     SELECT (SELECT MIN(user_id) FROM ${table} WHERE ${where} AND user_id > accounts.id) FROM accounts WHERE id IS NOT NULL
+   )
+   SELECT t.id FROM accounts CROSS JOIN users u ON u.id = accounts.id CROSS JOIN ${table} t ON t.user_id = u.id
+   WHERE ${PLAN_SQL} = 'free' AND ${where}`;
+
+/**
  * Daily cron. Deletes vectors that no longer belong to an active memory or a checkpoint of a Pro
  * account: memories and checkpoints deleted from D1 (tombstones, shared by both indexes), old
  * versions and forgotten memories, and everything of accounts that left Pro (they get keyword
@@ -122,17 +136,14 @@ export async function pruneVectors(env: Env): Promise<void> {
     const tomb = await ids(`SELECT id FROM vector_tombstones LIMIT 500`);
     const stale = env.VECTORS
       ? await ids(
-          `SELECT id FROM memories WHERE embedded_with IS NOT NULL
-             AND (status != 'active' OR user_id IN (SELECT id FROM users WHERE ${PLAN_SQL} = 'free'))
+          `SELECT id FROM memories WHERE embedded_with IS NOT NULL AND status IN ('superseded', 'forgotten')
+           UNION ALL
+           SELECT id FROM (${freeAccountVectors("memories", "embedded_with IS NOT NULL AND status = 'active'")})
            LIMIT 500`
         )
       : [];
     const staleCheckpoints = env.THREAD_VECTORS
-      ? await ids(
-          `SELECT id FROM checkpoints WHERE embedded_with IS NOT NULL
-             AND user_id IN (SELECT id FROM users WHERE ${PLAN_SQL} = 'free')
-           LIMIT 500`
-        )
+      ? await ids(`${freeAccountVectors("checkpoints", "embedded_with IS NOT NULL")} LIMIT 500`)
       : [];
     if (tomb.length === 0 && stale.length === 0 && staleCheckpoints.length === 0) return;
     // A tombstone may name a memory or a checkpoint; deleting an id an index doesn't hold is a no-op.

@@ -950,22 +950,29 @@ app.get("/import", (c) => c.html(importPage(IMPORT_PROMPT)));
 app.post("/import", async (c) => {
   const form = await c.req.formData();
   const source = String(form.get("source") ?? "import").slice(0, 40);
-  const { memories, skipped } = parseImport(String(form.get("text") ?? ""));
+  const { memories: pasted, skipped } = parseImport(String(form.get("text") ?? ""));
   // At most 2,500 rows per paste bounds one request's work (saved in batches of 500); larger imports go in parts.
   const userId = c.get("userId");
   const [{ left: allowance, plan }, before] = await Promise.all([writeAllowance(c.env.DB, userId), listActive(c.env.DB, userId)]);
+  // Pasting an answer again, e.g. because the connection dropped before the page came back, must not save it twice.
+  const key = (m: { category: string; content: string }) => `${m.category} ${m.content.trim()}`;
+  const known = new Set(before.map(key));
+  const memories = pasted.filter((m) => !known.has(key(m)) && known.add(key(m)));
   const take = Math.min(IMPORT_BATCH, allowance);
   const saved = await insertMemories(c.env.DB, userId, memories.slice(0, take), source);
   // Bringing memories into an account that already has some: the page looks for facts that now disagree
   // (POST /import/check), so the person can pick the right one straight away (every plan).
-  const check = cleanupAvailable(c.env) && before.length && saved.length ? saved[0].created_at : undefined;
+  // If this paste saved nothing new, the page of the paste that did may never have arrived: check that one.
+  const lines = new Set(saved.length ? [] : pasted.map(key));
+  const at = saved[0]?.created_at ?? before.filter((m) => lines.has(key(m))).map((m) => m.created_at).sort().at(-1);
+  const check = cleanupAvailable(c.env) && at && before.some((m) => m.created_at < at) ? at : undefined;
   const overLimit =
     memories.length <= take
       ? undefined
       : allowance <= IMPORT_BATCH
         ? limitMessage(plan)
         : `Up to ${IMPORT_BATCH} memories are imported per paste. Paste the remaining lines again to import them.`;
-  return c.html(importResultPage(saved.length, skipped, overLimit, check));
+  return c.html(importResultPage(saved.length, pasted.length - memories.length, skipped, overLimit, check));
 });
 
 // The conflict check waits on a model for seconds, so it's a request of its own, sent by the import page once the

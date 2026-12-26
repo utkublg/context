@@ -136,4 +136,24 @@ for (const [action, fields] of [["edit", { content: "Lives in Porto now.", categ
   assert.doesNotMatch(await (await waiting).text(), /data-conflict>/);
   assert.deepEqual(await user.suggestions(), []);
 }
+
+// Pasting the same answer again saves nothing twice, and adds what's new.
+user = await newUser();
+const pasted = [line("Lives in Lisbon."), line("Has a dog.")].join("\n");
+await user.bringIn(pasted);
+page = await (await user.bringIn(pasted)).text();
+assert.match(page, /Nothing new to bring in<[\s\S]*We left out 2 lines that Context already has/);
+assert.doesNotMatch(page, /import-check/);
+page = await (await user.bringIn(`${pasted}\n${line("Plays chess.")}\n${line("Plays chess.")}`)).text();
+assert.match(page, /Brought in 1 memory<[\s\S]*We left out 3 lines/);
+assert.deepEqual((await user.memories()).map((m) => m.content), ["Lives in Lisbon.", "Has a dog.", "Plays chess."]);
+
+// The connection dropped before the first page came back, so its check never ran: pasting again runs it.
+user = await newUser("Lives in Lisbon.");
+await user.bringIn(line("Lives in Porto."));
+page = await (await user.bringIn(line("Lives in Porto."))).text();
+assert.match(page, /Nothing new to bring in</);
+model = async (conflicts) => ({ response: { conflicts } });
+assert.match(await (await user.check(page)).text(), /One of them disagrees/);
+assert.equal((await user.memories()).length, 2);
 console.log("Import checks passed.");

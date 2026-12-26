@@ -8,7 +8,9 @@ import {
   CATEGORIES,
   CATEGORY_LABELS,
   forgetMemory,
+  guardedMerge,
   listActive,
+  mergedMemory,
   mergeMemories,
   newId,
   NOW_SQL,
@@ -159,9 +161,7 @@ export async function cleanupUser(env: Env, userId: string): Promise<number> {
     )
   ]);
   const auto = await db.prepare(`SELECT cleanup_auto FROM users WHERE id = ?`).bind(userId).first<{ cleanup_auto: number }>();
-  if (auto?.cleanup_auto) {
-    for (const s of await pendingSuggestions(db, userId)) if (s.kind === "merge") await applySuggestion(db, userId, s.id);
-  }
+  if (auto?.cleanup_auto) await applyMerges(db, userId);
   return fresh.length;
 }
 
@@ -237,6 +237,46 @@ export async function applySuggestion(db: D1Database, userId: string, id: string
   }
   await resolve(db, userId, id, ok ? "applied" : "dismissed");
   return ok;
+}
+
+/**
+ * Applies every pending merge and returns how many it combined. All of them go to the database in one
+ * batch, where each only happens if its memories are still as they were read. Whatever the batch leaves
+ * is settled one by one: a merge whose memories changed, one over the account's limit, or all of them
+ * if the batch failed (it's one transaction, so then it changed nothing) or the account isn't on Pro.
+ */
+export async function applyMerges(db: D1Database, userId: string): Promise<number> {
+  const [pending, { left, plan }] = await Promise.all([pendingSuggestions(db, userId), writeAllowance(db, userId, { addsActive: false })]);
+  const merges = pending.filter((s) => s.kind === "merge");
+  const together = plan === "pro" ? merges.filter((s) => s.content).slice(0, left) : [];
+  const done = new Set<string>();
+  let failed: unknown;
+  if (together.length) {
+    const start = Date.now();
+    const stmts = together.flatMap((s, i) => {
+      // A millisecond apart, so History and the memory list keep them in order.
+      const ts = new Date(start + i).toISOString();
+      const memory = mergedMemory(userId, s.memories, { content: s.content! }, CLEANUP_EDITOR, true, ts);
+      const applied = db
+        .prepare(
+          `UPDATE cleanup_suggestions SET status = 'applied', resolved_at = ${NOW_SQL}
+           WHERE id = ? AND user_id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM memories WHERE id = ?)`
+        )
+        .bind(s.id, userId, memory.id);
+      return [...guardedMerge(db, memory, s.memories, s.id), applied];
+    });
+    try {
+      const results = await db.batch(stmts);
+      together.forEach((s, i) => results[i * 3 + 2].meta.changes > 0 && done.add(s.id));
+    } catch (e) {
+      console.error("combining all repeats at once failed; trying them one by one", e);
+      failed = e;
+    }
+  }
+  for (const s of merges) if (!done.has(s.id) && (await applySuggestion(db, userId, s.id))) done.add(s.id);
+  // Nothing left to do after a failure: the batch may have been saved and only its answer lost, so don't say "0".
+  if (failed && !done.size) throw failed;
+  return done.size;
 }
 
 export async function dismissSuggestion(db: D1Database, userId: string, id: string): Promise<void> {

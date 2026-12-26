@@ -92,6 +92,7 @@ import {
   setFrequency
 } from "./backup";
 import {
+  applyMerges,
   applySuggestion,
   cleanupAvailable,
   cleanupSettings,
@@ -829,11 +830,7 @@ app.post("/cleanup/run", async (c) => {
 });
 
 app.post("/cleanup/apply-all", async (c) => {
-  const userId = c.get("userId");
-  let n = 0;
-  for (const s of await pendingSuggestions(c.env.DB, userId)) {
-    if (s.kind === "merge" && (await applySuggestion(c.env.DB, userId, s.id))) n++;
-  }
+  const n = await applyMerges(c.env.DB, c.get("userId"));
   return c.html(await renderCleanup(c, `Combined ${n} repeat${n === 1 ? "" : "s"}. Undo any of them from History.`));
 });
 

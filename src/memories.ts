@@ -200,13 +200,15 @@ function tombstone(db: D1Database, where: string, args: unknown[]): D1PreparedSt
     .bind(...args);
 }
 
-function hardDelete(db: D1Database, userId: string, ids: string[]): D1PreparedStatement[] {
-  const ph = ids.map(() => "?").join(", ");
+/** With `mergedInto`, deletes them only if that memory exists (see guardedMerge). */
+function hardDelete(db: D1Database, userId: string, ids: string[], mergedInto?: string): D1PreparedStatement[] {
+  const these = `IN (${ids.map(() => "?").join(", ")})${mergedInto ? " AND EXISTS (SELECT 1 FROM memories WHERE id = ?)" : ""}`;
+  const args = mergedInto ? [userId, ...ids, mergedInto] : [userId, ...ids];
   return [
-    tombstone(db, `user_id = ? AND status = 'active' AND id IN (${ph})`, [userId, ...ids]),
-    db.prepare(`UPDATE memories SET supersedes_id = NULL WHERE user_id = ? AND supersedes_id IN (${ph})`).bind(userId, ...ids),
-    db.prepare(`UPDATE memories SET superseded_by = NULL WHERE user_id = ? AND superseded_by IN (${ph})`).bind(userId, ...ids),
-    db.prepare(`DELETE FROM memories WHERE user_id = ? AND status = 'active' AND id IN (${ph})`).bind(userId, ...ids)
+    tombstone(db, `user_id = ? AND status = 'active' AND id ${these}`, args),
+    db.prepare(`UPDATE memories SET supersedes_id = NULL WHERE user_id = ? AND supersedes_id ${these}`).bind(...args),
+    db.prepare(`UPDATE memories SET superseded_by = NULL WHERE user_id = ? AND superseded_by ${these}`).bind(...args),
+    db.prepare(`DELETE FROM memories WHERE user_id = ? AND status = 'active' AND id ${these}`).bind(...args)
   ];
 }
 
@@ -262,7 +264,8 @@ export async function updateMemory(
 
 /**
  * Collapses several memories that say the same thing into one new memory. All-or-nothing:
- * returns null without changing anything if any id isn't an active memory of this user.
+ * returns null without changing anything if any id isn't an active memory of this user, or one
+ * changes in the meantime.
  * Pro keeps the originals as superseded history; free deletes them.
  */
 export async function mergeMemories(
@@ -285,21 +288,10 @@ export async function mergeMemories(
   const ts = now();
   const keepHistory = (await getPlan(db, userId)) === "pro";
   const memory = mergedMemory(userId, olds, merged, editor, keepHistory, ts);
-  if (!keepHistory) {
-    await db.batch([insertStmt(db)(memory), ...hardDelete(db, userId, unique)]);
-    return { memory, replaced: olds };
-  }
-  // Insert first: superseded_by is a foreign key to the new row.
-  await db.batch([
-    insertStmt(db)(memory),
-    db
-      .prepare(
-        `UPDATE memories SET status = 'superseded', superseded_by = ?, updated_at = ?
-         WHERE user_id = ? AND status = 'active' AND id IN (${placeholders})`
-      )
-      .bind(memory.id, ts, userId, ...unique)
-  ]);
-  return { memory, replaced: olds };
+  const [insert, supersede] = guardedMerge(db, memory, olds);
+  const [added] = await db.batch([insert, ...(keepHistory ? [supersede] : hardDelete(db, userId, unique, memory.id))]);
+  // Not added: one of them changed since it was read, so nothing was written.
+  return added.meta.changes > 0 ? { memory, replaced: olds } : null;
 }
 
 /** The memory that several others become when they are merged. */
@@ -333,11 +325,11 @@ export function mergedMemory(
 }
 
 /**
- * The writes of one merge that keeps history, for a batch with others. The first adds the merged memory,
- * but only if every original is still exactly as it was read and the suggestion is still pending; the
+ * The writes of one merge that keeps history, for one batch. The first adds the merged memory, but only
+ * if every original is still exactly as it was read (and the suggestion, if any, still pending); the
  * second does nothing unless it did. So a merge happens completely or not at all, whatever else is going on.
  */
-export function guardedMerge(db: D1Database, memory: Memory, olds: Memory[], suggestionId: string): D1PreparedStatement[] {
+export function guardedMerge(db: D1Database, memory: Memory, olds: Memory[], suggestionId?: string): D1PreparedStatement[] {
   // As JSON, because D1 takes at most 100 parameters per statement.
   const read = JSON.stringify(olds.map((m) => [m.id, m.updated_at]));
   const unchanged = `(SELECT COUNT(*) FROM json_each(?) o CROSS JOIN memories m ON m.id = o.value ->> 0
@@ -345,7 +337,9 @@ export function guardedMerge(db: D1Database, memory: Memory, olds: Memory[], sug
   const pending = `EXISTS (SELECT 1 FROM cleanup_suggestions WHERE id = ? AND user_id = ? AND status = 'pending')`;
   return [
     // Insert first: superseded_by is a foreign key to the new row.
-    insertStmt(db, `${unchanged} AND ${pending}`, [read, memory.user_id, olds.length, suggestionId, memory.user_id])(memory),
+    insertStmt(db, suggestionId ? `${unchanged} AND ${pending}` : unchanged, [
+      read, memory.user_id, olds.length, ...(suggestionId ? [suggestionId, memory.user_id] : [])
+    ])(memory),
     // The "+" keeps SQLite on the primary key; it would otherwise go through all active memories.
     db
       .prepare(

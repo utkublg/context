@@ -105,6 +105,15 @@ for (const [name, [act, instead]] of Object.entries(during)) {
     if (name === "confirm") assert.equal((await a.rows()).find((m) => m.content === "merged A B")!.explicit, 1);
   }
 }
+// One merge by an assistant, on both plans, when something happens between its look at the memories and its write.
+const [edit, forget, again] = [during.edit[0], during.forget[0], during["merge by an assistant"][0]];
+for (const [plan, act, left] of [["pro", edit, ["A", "edited"]], ["free", edit, ["A", "edited"]], ["pro", forget, ["A"]], ["free", forget, ["A"]], ["pro", again, ["assistant"]], ["free", again, ["assistant"]]] as const) {
+  a = await account(["A B"], plan);
+  const slow = watched(async (_, batch) => void (batch && (await act(a.user))));
+  assert.equal(await mergeMemories(slow.db, a.user, [a.user + "A", a.user + "B"], { content: "late" }, "Claude"), null);
+  assert.deepEqual(await a.active(), [...left]);
+}
+
 // The button on the page, and the weekly pass with automatic cleanup on.
 const env = { DB: db, PUBLIC_URL: "https://example.test", SESSION_SECRET: "local-test", AI: {} } as any;
 a = await account(["A B", "C D"]);

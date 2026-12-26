@@ -11,6 +11,7 @@
     "test:pages": "esbuild bench/pages.ts --bundle --platform=node --format=esm --outfile=.bench/pages.mjs && node --no-warnings .bench/pages.mjs",
     "test:digests": "esbuild bench/digests.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/digests.mjs && node --no-warnings .bench/digests.mjs",
     "types": "wrangler types",
+    "test:prune": "esbuild bench/prune.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/prune.mjs && node --no-warnings .bench/prune.mjs",
     "db:migrate:local": "wrangler d1 migrations apply context-db --local",
     "test:active-users": "esbuild bench/active-users.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/active-users.mjs && node --no-warnings .bench/active-users.mjs",
     "db:migrate:remote": "wrangler d1 migrations apply context-db --remote",

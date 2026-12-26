@@ -1271,35 +1271,76 @@ export function importPage(prompt: string): Html {
   );
 }
 
-export function importResultPage(saved: number, skipped: string[], limitNote?: string, conflicts: SuggestionView[] = []): Html {
-  const notes = html`${limitNote ? html`<p class="warn">We couldn’t bring in every line. ${limitNote}</p>` : ""}
-    ${skipped.length
-      ? html`<p class="muted" style="margin-top:16px">${skipped.length} line${skipped.length === 1 ? "" : "s"} didn’t look like a memory, so we skipped ${skipped.length === 1 ? "it" : "them"}:</p>
-          <pre>${skipped.join("\n")}</pre>`
-      : ""}`;
-  if (conflicts.length) {
-    const n = conflicts.length;
-    return layout(
-      "Imported",
-      html`<p class="muted" style="margin-bottom:4px">Brought in ${saved} memor${saved === 1 ? "y" : "ies"}.</p>
-        <h1>${n === 1 ? "One of them disagrees" : `${n} of them disagree`} with what Context already knew</h1>
-        <p class="lead">One app probably knew something newer. Keep the one that’s true now and Context forgets the other.</p>
-        ${conflictList(conflicts, html`<p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`)}
-        <p id="conflicts-later" class="muted" style="margin-top:20px;font-size:.92rem"><a href="/">Do this later</a>. They’ll be waiting on your memories page.</p>
-        ${notes}`,
-      { signedIn: true, current: "/import" }
-    );
-  }
+export const IMPORT_CHECK_FAILED =
+  "Your memories are saved, but we couldn’t check whether any of them disagree with what Context already knew.";
+
+/** `check` is the time of the import when its memories still have to be compared with older ones (POST /import/check). */
+export function importResultPage(saved: number, skipped: string[], limitNote?: string, check?: string): Html {
   return layout(
     "Imported",
     html`<div class="empty">
         ${Crab(saved > 0 ? "happy" : "confused")}
         <h1>${saved > 0 ? html`Brought in ${saved} memor${saved === 1 ? "y" : "ies"}` : "Nothing was brought in"}</h1>
       </div>
-      ${notes}
-      <p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`,
+      ${check ? importCheck(check) : ""}
+      ${limitNote ? html`<p class="warn">We couldn’t bring in every line. ${limitNote}</p>` : ""}
+      ${skipped.length
+        ? html`<p class="muted" style="margin-top:16px">${skipped.length} line${skipped.length === 1 ? "" : "s"} didn’t look like a memory, so we skipped ${skipped.length === 1 ? "it" : "them"}:</p>
+            <pre>${skipped.join("\n")}</pre>`
+        : ""}
+      ${check ? "" : SEE_MEMORIES}`,
     { signedIn: true, current: "/import" }
   );
+}
+
+const SEE_MEMORIES = html`<p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`;
+
+/** Runs the conflict check from the page and shows its answer in place. Without JavaScript, or if it fails, it's a button. */
+function importCheck(at: string): Html {
+  return html`<div id="import-check" style="margin:20px 0" aria-live="polite">
+      <form method="post" action="/import/check">
+        <input type="hidden" name="at" value="${at}">
+        <p class="lead">Some of them may disagree with what Context already knew.</p>
+        <p style="margin-top:20px"><button class="btn btn-primary">Check them</button> <a class="btn btn-ghost" href="/">See your memories</a></p>
+      </form>
+      <p class="lead" hidden>Checking whether any of them disagree with what Context already knew. This takes a few seconds. You can leave this page: anything we find will be on <a href="/">your memories page</a>.</p>
+    </div>
+    ${CONFLICT_SCRIPT}
+    <script>
+      {
+        const box = document.getElementById("import-check");
+        const [form, busy] = box.children;
+        const check = async (e) => {
+          e?.preventDefault();
+          form.hidden = true;
+          busy.hidden = false;
+          const limit = new AbortController();
+          setTimeout(() => limit.abort(), 60000);
+          try {
+            const res = await fetch(form.action, { method: "POST", body: new FormData(form), headers: { "X-Fragment": "1" }, signal: limit.signal });
+            if (!res.ok || res.redirected) throw new Error(res.status);
+            box.innerHTML = await res.text();
+          } catch {
+            form.querySelector("p").textContent = "${IMPORT_CHECK_FAILED}";
+            form.querySelector("button").textContent = "Try again";
+            busy.hidden = true;
+            form.hidden = false;
+          }
+        };
+        form.addEventListener("submit", check);
+        check();
+      }
+    </script>`;
+}
+
+/** What the import page shows once the check has answered. */
+export function importCheckResult(conflicts: SuggestionView[]): Html {
+  const n = conflicts.length;
+  if (!n) return html`<p class="lead">We didn’t find any that disagree with what Context already knew.</p>${SEE_MEMORIES}`;
+  return html`<h2>${n === 1 ? "One of them disagrees" : `${n} of them disagree`} with what Context already knew</h2>
+    <p class="lead">One app probably knew something newer. Keep the one that’s true now and Context forgets the other.</p>
+    ${conflictList(conflicts, SEE_MEMORIES)}
+    <p id="conflicts-later" class="muted" style="margin-top:20px;font-size:.92rem"><a href="/">Do this later</a>. They’ll be waiting on your memories page.</p>`;
 }
 
 // --- Conflicts after an import ----------------------------------------------------
@@ -1339,11 +1380,13 @@ function conflictCard(s: SuggestionView): Html {
   </div>`;
 }
 
-/** The conflict cards, plus a script that resolves them in place. `done` shows once the last one is sorted. */
+/** The conflict cards; the page also needs CONFLICT_SCRIPT. `done` shows once the last one is sorted. */
 function conflictList(items: SuggestionView[], done: Html): Html {
   return html`<div id="conflicts">${items.map(conflictCard)}</div>
-    <div id="conflicts-done" class="empty" hidden>${Crab("happy")}<p class="lead">All sorted. Your AI apps now agree on the facts.</p>${done}</div>
-    <script>
+    <div id="conflicts-done" class="empty" hidden>${Crab("happy")}<p class="lead">All sorted. Your AI apps now agree on the facts.</p>${done}</div>`;
+}
+
+const CONFLICT_SCRIPT = html`<script>
       // Resolve each conflict without reloading the page. Without JavaScript the forms post as normal.
       document.addEventListener("submit", async (e) => {
         const card = e.target.closest("[data-conflict]");
@@ -1358,7 +1401,6 @@ function conflictList(items: SuggestionView[], done: Html): Html {
         document.getElementById("conflicts-later")?.remove();
       });
     </script>`;
-}
 
 export function conflictsPage(items: SuggestionView[]): Html {
   const back = html`<p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`;
@@ -1367,7 +1409,7 @@ export function conflictsPage(items: SuggestionView[]): Html {
     items.length
       ? html`<h1>Pick what’s right</h1>
           <p class="lead">These facts disagree. One app probably knew something newer than another. Keep the one that’s true now and Context forgets the other.</p>
-          ${conflictList(items, back)}`
+          ${conflictList(items, back)}${CONFLICT_SCRIPT}`
       : html`<div class="empty">${Crab("happy")}<h1>Nothing to sort out</h1><p class="lead">None of your memories disagree right now.</p>${back}</div>`,
     { signedIn: true }
   );

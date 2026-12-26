@@ -51,6 +51,7 @@ import {
   editMemoryPage,
   errorPage,
   historyPage,
+  importCheckResult,
   importPage,
   importResultPage,
   invitePage,
@@ -61,6 +62,7 @@ import {
   memoryCard,
   NEXT_PART,
   notFoundPage,
+  IMPORT_CHECK_FAILED,
   threadPage,
   threadsPage,
   privacyPage,
@@ -577,6 +579,7 @@ const requireUser = async (c: Ctx, next: () => Promise<void>) => {
   await next();
 };
 app.use("/import", requireUser);
+app.use("/import/check", requireUser);
 app.use("/conflicts", requireUser);
 app.use("/conflicts/*", requireUser);
 app.use("/work", requireUser);
@@ -953,31 +956,45 @@ app.post("/import", async (c) => {
   const [{ left: allowance, plan }, before] = await Promise.all([writeAllowance(c.env.DB, userId), listActive(c.env.DB, userId)]);
   const take = Math.min(IMPORT_BATCH, allowance);
   const saved = await insertMemories(c.env.DB, userId, memories.slice(0, take), source);
-  // Bringing memories into an account that already has some: look for facts that now disagree,
-  // so the person can pick the right one straight away (every plan). Shares the account's rate limit.
-  let conflicts = 0;
-  if (before.length && saved.length && (await withinLimit(c.env, userId))) {
-    try {
-      conflicts = await findImportConflicts(c.env, userId, before, saved);
-    } catch (e) {
-      console.error("import conflict check failed", e);
-    }
-  }
+  // Bringing memories into an account that already has some: the page looks for facts that now disagree
+  // (POST /import/check), so the person can pick the right one straight away (every plan).
+  const check = cleanupAvailable(c.env) && before.length && saved.length ? saved[0].created_at : undefined;
   const overLimit =
     memories.length <= take
       ? undefined
       : allowance <= IMPORT_BATCH
         ? limitMessage(plan)
         : `Up to ${IMPORT_BATCH} memories are imported per paste. Paste the remaining lines again to import them.`;
-  return c.html(
-    importResultPage(saved.length, skipped, overLimit, conflicts ? await conflictsFrom(c.env.DB, userId, saved) : [])
-  );
+  return c.html(importResultPage(saved.length, skipped, overLimit, check));
 });
 
+// The conflict check waits on a model for seconds, so it's a request of its own, sent by the import page once the
+// memories are saved. `at` is the created_at that all memories of one import share.
+app.post("/import/check", async (c) => {
+  const userId = c.get("userId");
+  const at = String((await c.req.formData()).get("at") ?? "");
+  const work = checkImport(c.env, userId, at);
+  // If the person leaves the page, the check still gets up to 30 seconds to save what it finds.
+  c.executionCtx.waitUntil(work.catch(() => {}));
+  const answered = await work.catch((e) => (console.error("import conflict check failed", e), false));
+  if (!answered) return isFragment(c) ? c.body(null, 503) : c.html(errorPage(IMPORT_CHECK_FAILED), 503);
+  if (!isFragment(c)) return c.redirect("/conflicts", 303);
+  return c.html(importCheckResult(await conflictsFrom(c.env.DB, userId, at)));
+});
+
+/** Shares the account's rate limit, as each check makes several model calls. */
+async function checkImport(env: Env, userId: string, at: string): Promise<boolean> {
+  if (!(await withinLimit(env, userId))) return false;
+  const [active, { results: imported }] = await Promise.all([
+    listActive(env.DB, userId),
+    env.DB.prepare(`SELECT * FROM memories WHERE user_id = ? AND status = 'active' AND created_at = ? ORDER BY rowid`).bind(userId, at).all<Memory>()
+  ]);
+  return findImportConflicts(env, userId, active.filter((m) => m.created_at < at), imported);
+}
+
 /** The pending conflicts that involve memories from this import (older ones wait on /conflicts). */
-async function conflictsFrom(db: D1Database, userId: string, imported: Memory[]) {
-  const ids = new Set(imported.map((m) => m.id));
-  return (await pendingSuggestions(db, userId, "conflicts")).filter((s) => s.memory_ids.some((id) => ids.has(id)));
+async function conflictsFrom(db: D1Database, userId: string, at: string) {
+  return (await pendingSuggestions(db, userId, "conflicts")).filter((s) => s.memories.some((m) => m.created_at === at));
 }
 
 // Facts that disagree after an import. Keeping one forgets the others; "both are right" dismisses it.

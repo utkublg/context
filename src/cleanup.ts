@@ -8,7 +8,9 @@ import {
   CATEGORIES,
   CATEGORY_LABELS,
   forgetMemory,
+  guardedMerge,
   listActive,
+  mergedMemory,
   mergeMemories,
   newId,
   NOW_SQL,
@@ -159,9 +161,7 @@ export async function cleanupUser(env: Env, userId: string): Promise<number> {
     )
   ]);
   const auto = await db.prepare(`SELECT cleanup_auto FROM users WHERE id = ?`).bind(userId).first<{ cleanup_auto: number }>();
-  if (auto?.cleanup_auto) {
-    for (const s of await pendingSuggestions(db, userId)) if (s.kind === "merge") await applySuggestion(db, userId, s.id);
-  }
+  if (auto?.cleanup_auto) await applyMerges(db, userId);
   return fresh.length;
 }
 
@@ -192,15 +192,21 @@ export async function pendingSuggestions(
   which: "cleanup" | "conflicts" | "all" = "cleanup"
 ): Promise<SuggestionView[]> {
   const kinds = which === "all" ? "" : which === "conflicts" ? "AND kind = 'conflict'" : "AND kind != 'conflict'";
-  const [{ results }, memories] = await Promise.all([
+  const pending = `FROM cleanup_suggestions WHERE user_id = ?1 AND status = 'pending' ${kinds}`;
+  const [{ results }, { results: memories }] = await Promise.all([
     db
-      .prepare(
-        `SELECT id, kind, memory_ids, content, reason, created_at FROM cleanup_suggestions
-         WHERE user_id = ? AND status = 'pending' ${kinds} ORDER BY kind, created_at`
-      )
+      .prepare(`SELECT id, kind, memory_ids, content, reason, created_at ${pending} ORDER BY kind, created_at`)
       .bind(userId)
       .all<Omit<Suggestion, "memory_ids"> & { memory_ids: string }>(),
-    listActive(db, userId)
+    // Only the memories they name, as every signed-in home page asks. The plus signs make SQLite
+    // look those up by id instead of going through all of the account's memories.
+    db
+      .prepare(
+        `SELECT * FROM memories WHERE +user_id = ?1 AND +status = 'active'
+         AND id IN (SELECT j.value FROM (SELECT memory_ids ${pending}) s, json_each(s.memory_ids) j)`
+      )
+      .bind(userId)
+      .all<Memory>()
   ]);
   const byId = new Map(memories.map((m) => [m.id, m]));
   // A memory that changed since the pass makes its suggestion out of date; it's just not shown.
@@ -231,6 +237,46 @@ export async function applySuggestion(db: D1Database, userId: string, id: string
   }
   await resolve(db, userId, id, ok ? "applied" : "dismissed");
   return ok;
+}
+
+/**
+ * Applies every pending merge and returns how many it combined. All of them go to the database in one
+ * batch, where each only happens if its memories are still as they were read. Whatever the batch leaves
+ * is settled one by one: a merge whose memories changed, one over the account's limit, or all of them
+ * if the batch failed (it's one transaction, so then it changed nothing) or the account isn't on Pro.
+ */
+export async function applyMerges(db: D1Database, userId: string): Promise<number> {
+  const [pending, { left, plan }] = await Promise.all([pendingSuggestions(db, userId), writeAllowance(db, userId, { addsActive: false })]);
+  const merges = pending.filter((s) => s.kind === "merge");
+  const together = plan === "pro" ? merges.filter((s) => s.content).slice(0, left) : [];
+  const done = new Set<string>();
+  let failed: unknown;
+  if (together.length) {
+    const start = Date.now();
+    const stmts = together.flatMap((s, i) => {
+      // A millisecond apart, so History and the memory list keep them in order.
+      const ts = new Date(start + i).toISOString();
+      const memory = mergedMemory(userId, s.memories, { content: s.content! }, CLEANUP_EDITOR, true, ts);
+      const applied = db
+        .prepare(
+          `UPDATE cleanup_suggestions SET status = 'applied', resolved_at = ${NOW_SQL}
+           WHERE id = ? AND user_id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM memories WHERE id = ?)`
+        )
+        .bind(s.id, userId, memory.id);
+      return [...guardedMerge(db, memory, s.memories, s.id), applied];
+    });
+    try {
+      const results = await db.batch(stmts);
+      together.forEach((s, i) => results[i * 3 + 2].meta.changes > 0 && done.add(s.id));
+    } catch (e) {
+      console.error("combining all repeats at once failed; trying them one by one", e);
+      failed = e;
+    }
+  }
+  for (const s of merges) if (!done.has(s.id) && (await applySuggestion(db, userId, s.id))) done.add(s.id);
+  // Nothing left to do after a failure: the batch may have been saved and only its answer lost, so don't say "0".
+  if (failed && !done.size) throw failed;
+  return done.size;
 }
 
 export async function dismissSuggestion(db: D1Database, userId: string, id: string): Promise<void> {
@@ -340,9 +386,10 @@ export function validateConflicts(raw: unknown[], batch: Memory[], fresh: Set<st
   return out;
 }
 
-/** Compares just-imported memories with the ones the account already had. Returns how many conflicts it saved. */
-export async function findImportConflicts(env: Env, userId: string, existing: Memory[], imported: Memory[]): Promise<number> {
-  if (!env.AI || !existing.length || !imported.length) return 0;
+/** Compares just-imported memories with the ones the account already had, and saves the conflicts it finds.
+ *  False if the model never answered. */
+export async function findImportConflicts(env: Env, userId: string, existing: Memory[], imported: Memory[]): Promise<boolean> {
+  if (!env.AI) return false;
   const fresh = new Set(imported.map((m) => m.id));
   const batches = conflictBatches(existing, imported);
   if (batches.length > MAX_CONFLICT_CALLS) console.log(`import conflicts: checking ${MAX_CONFLICT_CALLS} of ${batches.length} batches`);
@@ -357,17 +404,37 @@ export async function findImportConflicts(env: Env, userId: string, existing: Me
     if (a.status === "fulfilled") found.push(...validateConflicts(a.value, checked[i], fresh, used));
     else console.error("import conflict check failed", a.reason);
   });
-  const keep = found.slice(0, MAX_CONFLICTS);
-  if (!keep.length) return 0;
+  const answered = !batches.length || answers.some((a) => a.status === "fulfilled");
+  const keep = await stillTrue(env.DB, userId, found.slice(0, MAX_CONFLICTS), [...existing, ...imported]);
+  if (!keep.length) return answered;
   const ts = new Date().toISOString();
+  // A browser resends the request by itself if the connection drops, so the same check can run twice at once:
+  // an imported memory that already is in a conflict isn't added again.
   await env.DB.batch(
     keep.map((s) =>
       env.DB
-        .prepare(`INSERT INTO cleanup_suggestions (id, user_id, kind, memory_ids, content, reason, created_at) VALUES (?, ?, 'conflict', ?, NULL, ?, ?)`)
-        .bind(newId(), userId, JSON.stringify(s.memory_ids), s.reason, ts)
+        .prepare(
+          `INSERT INTO cleanup_suggestions (id, user_id, kind, memory_ids, content, reason, created_at)
+           SELECT ?1, ?2, 'conflict', ?3, NULL, ?4, ?5
+           WHERE NOT EXISTS (SELECT 1 FROM cleanup_suggestions WHERE user_id = ?2 AND kind = 'conflict' AND instr(memory_ids, ?6))`
+        )
+        .bind(newId(), userId, JSON.stringify(s.memory_ids), s.reason, ts, s.memory_ids.find((id) => fresh.has(id))!)
     )
   );
-  return keep.length;
+  return answered;
+}
+
+/** The person can edit or delete memories while the model answers: drops conflicts whose memories no longer say what it read. */
+async function stillTrue<T extends { memory_ids: string[] }>(db: D1Database, userId: string, found: T[], read: Memory[]): Promise<T[]> {
+  if (!found.length) return [];
+  const ids = found.flatMap((s) => s.memory_ids);
+  const { results } = await db
+    .prepare(`SELECT id, content FROM memories WHERE user_id = ? AND status = 'active' AND id IN (${ids.map(() => "?").join(", ")})`)
+    .bind(userId, ...ids)
+    .all<{ id: string; content: string }>();
+  const text = new Map(read.map((m) => [m.id, m.content]));
+  const same = new Set(results.filter((m) => m.content === text.get(m.id)).map((m) => m.id));
+  return found.filter((s) => s.memory_ids.every((id) => same.has(id)));
 }
 
 /** The user picked the memory that's right: the others in the conflict are forgotten. False if it no longer applies. */

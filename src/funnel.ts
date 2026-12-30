@@ -71,23 +71,37 @@ export interface ActiveUsers {
   days: { day: string; dau: number; wau: number; mau: number }[];
 }
 
-/** Daily, weekly and monthly active users from user_days. Reads about 60 days of rows. */
+/** Daily, weekly and monthly active users from user_days. Reads each of the last 59 days once (the
+ *  30 shown, and the 29 before them that the first 30-day window needs) and counts here, because
+ *  counting every window in SQL read the same rows again for each of them. */
 export async function activeUsers(db: D1Database): Promise<ActiveUsers> {
+  const now = Date.now();
+  const dayAgo = (n: number) => new Date(now - n * 86400_000).toISOString().slice(0, 10);
+  // One row per day, its users joined with commas (ids are UUIDs): about half the size of a row per user.
+  // D1 allows 2 MB per value, so this holds up to about 54,000 active users in a day.
   const { results } = await db
-    .prepare(
-      `WITH RECURSIVE d(day) AS (
-         SELECT date('now', '-29 days') UNION ALL SELECT date(day, '+1 day') FROM d WHERE day < date('now')
-       ),
-       recent AS (SELECT day, user_id FROM user_days WHERE day > date('now', '-59 days'))
-       SELECT d.day,
-              (SELECT COUNT(*) FROM recent r WHERE r.day = d.day) AS dau,
-              (SELECT COUNT(DISTINCT user_id) FROM recent r WHERE r.day > date(d.day, '-7 days') AND r.day <= d.day) AS wau,
-              (SELECT COUNT(DISTINCT user_id) FROM recent r WHERE r.day > date(d.day, '-30 days') AND r.day <= d.day) AS mau
-       FROM d ORDER BY d.day`
-    )
-    .all<{ day: string; dau: number; wau: number; mau: number }>();
-  const today = results[results.length - 1] ?? { dau: 0, wau: 0, mau: 0 };
-  return { dau: today.dau, wau: today.wau, mau: today.mau, days: results };
+    .prepare(`SELECT day, group_concat(user_id) AS users FROM user_days WHERE day >= ? GROUP BY day`)
+    .bind(dayAgo(58))
+    .all<{ day: string; users: string }>();
+  const usersOn = new Map(results.map((r) => [r.day, r.users.split(",")]));
+
+  const days: ActiveUsers["days"] = [];
+  // Going forward a day at a time: how many days ago each user was last active, as of that day.
+  const lastSeen = new Map<string, number>();
+  for (let ago = 58; ago >= 0; ago--) {
+    const users = usersOn.get(dayAgo(ago)) ?? [];
+    for (const u of users) lastSeen.set(u, ago);
+    if (ago > 29) continue;
+    let wau = 0;
+    let mau = 0;
+    for (const seen of lastSeen.values()) {
+      if (seen < ago + 7) wau++;
+      if (seen < ago + 30) mau++;
+    }
+    days.push({ day: dayAgo(ago), dau: users.length, wau, mau });
+  }
+  const today = days[days.length - 1];
+  return { dau: today.dau, wau: today.wau, mau: today.mau, days };
 }
 
 /** Called after an AI app saves memories with remember. Only the first time is kept. */

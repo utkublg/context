@@ -276,6 +276,7 @@ form.search .btn { min-height: 48px; }
 .list-head { padding-top: 26px; }
 .list-head .muted { margin-top: 10px; }
 #list .card { max-width: 860px; }
+.show-more { margin: 14px 0; }
 [hidden] { display: none !important; }
 @media (max-width: 900px) {
   .unit, .pair { grid-template-columns: minmax(0, 1fr); }

@@ -3,14 +3,14 @@
 // thread about "OAuth callback returns 400". Works like memory search (src/semantic.ts): each
 // checkpoint gets an embedding in its own Vectorize index (context-threads, keyed by checkpoint
 // id, tagged with the user id), the best checkpoint stands for its thread, and the vector and
-// keyword rankings are fused. Anything that fails falls back to keywords.
+// keyword rankings are fused. Anything that fails or takes too long falls back to keywords.
 //
 // Checkpoints are embedded lazily, newest first: on search, and by the hourly cron for Pro
 // accounts with a backlog. Fresh vectors are scored locally because Vectorize takes a few
 // seconds to make upserts searchable.
 import type { Env } from "./env";
 import { PLAN_SQL, type Plan } from "./memories";
-import { cosine, embed, EMBED_MODEL } from "./semantic";
+import { cosine, embed, embedRows, EMBED_MODEL, withinBudget } from "./semantic";
 import { keywordThreads, renderCheckpoint, threadSummaries, type CheckpointBody, type ThreadSummary } from "./threads";
 
 /** Checkpoints embedded per search; the rest follow on later searches and the cron. */
@@ -38,23 +38,25 @@ type Row = { id: string; thread_id: string; source: string; body: string; create
 
 const embedText = (r: Row) => `${r.title}\n${renderCheckpoint(JSON.parse(r.body) as CheckpointBody)}`.slice(0, EMBED_CHARS);
 
-/** Embeds up to `limit` of the user's checkpoints that have no vector yet, newest first. */
-export async function embedMissingCheckpoints(env: Env, userId: string, limit = EMBED_PER_SEARCH): Promise<Map<string, { row: Row; vector: number[] }>> {
+/** Embeds up to `limit` of the user's checkpoints that have no vector yet, newest first. Saves none after `deadline`. */
+export async function embedMissingCheckpoints(env: Env, userId: string, limit = EMBED_PER_SEARCH, deadline = Infinity): Promise<Map<string, { row: Row; vector: number[] }>> {
   const fresh = new Map<string, { row: Row; vector: number[] }>();
-  const { results: rows } = await env.DB.prepare(
+  const { results: todo } = await env.DB.prepare(
     `SELECT c.id, c.thread_id, c.source, c.body, c.created_at, t.title FROM checkpoints c JOIN threads t ON t.id = c.thread_id
      WHERE c.user_id = ? AND (c.embedded_with IS NULL OR c.embedded_with != ?)
      ORDER BY c.created_at DESC LIMIT ?`
   )
     .bind(userId, EMBED_MODEL, limit)
     .all<Row>();
-  if (rows.length === 0) return fresh;
-  const vectors = await embed(env, rows.map(embedText));
-  rows.forEach((r, i) => fresh.set(r.id, { row: r, vector: vectors[i] }));
-  await env.THREAD_VECTORS!.upsert(rows.map((r, i) => ({ id: r.id, values: vectors[i], metadata: { user_id: userId } })));
+  if (todo.length === 0) return fresh;
+  const done = await embedRows(env, todo, embedText);
+  // Too late: the search has answered, so a later one (or the cron) embeds these.
+  if (Date.now() >= deadline) return fresh;
+  for (const d of done) fresh.set(d.row.id, d);
+  await env.THREAD_VECTORS!.upsert(done.map(({ row, vector }) => ({ id: row.id, values: vector, metadata: { user_id: userId } })));
   const stmts: D1PreparedStatement[] = [];
-  for (let i = 0; i < rows.length; i += 90) {
-    const ids = rows.slice(i, i + 90).map((r) => r.id);
+  for (let i = 0; i < done.length; i += 90) {
+    const ids = done.slice(i, i + 90).map((d) => d.row.id);
     stmts.push(
       env.DB.prepare(`UPDATE checkpoints SET embedded_with = ? WHERE user_id = ? AND id IN (${ids.map(() => "?").join(", ")})`).bind(
         EMBED_MODEL,
@@ -68,11 +70,12 @@ export async function embedMissingCheckpoints(env: Env, userId: string, limit = 
 }
 
 /** Thread ids by meaning, best first, each with its best-matching checkpoint. */
-async function vectorThreads(env: Env, userId: string, query: string): Promise<{ id: string; score: number; match: Row }[]> {
-  const [[q], fresh] = await Promise.all([embed(env, [query]), embedMissingCheckpoints(env, userId)]);
-  const res = await env.THREAD_VECTORS!.query(q, { topK: 50, filter: { user_id: userId } });
+async function vectorThreads(env: Env, userId: string, query: string, deadline: number): Promise<{ id: string; score: number; match: Row }[]> {
+  // The query goes first: if Workers AI is down, no batch of the backlog is tried.
+  const [q] = await embed(env, [query]);
+  const [{ matches }, fresh] = await Promise.all([env.THREAD_VECTORS!.query(q, { topK: 50, filter: { user_id: userId } }), embedMissingCheckpoints(env, userId, EMBED_PER_SEARCH, deadline)]);
   const scores = new Map<string, number>();
-  for (const m of res.matches) if (!fresh.has(m.id)) scores.set(m.id, m.score);
+  for (const m of matches) if (!fresh.has(m.id)) scores.set(m.id, m.score);
   for (const [id, f] of fresh) scores.set(id, cosine(q, f.vector));
   const ids = [...scores].filter(([, s]) => s >= MIN_THREAD_SIMILARITY).map(([id]) => id);
 
@@ -118,7 +121,7 @@ export async function searchThreads(env: Env, userId: string, plan: Plan, query:
   const matches = new Map<string, Row>();
   if (plan === "pro" && threadSearchAvailable(env) && query.trim()) {
     try {
-      const vector = await vectorThreads(env, userId, query);
+      const vector = await withinBudget((deadline) => vectorThreads(env, userId, query, deadline));
       for (const v of vector) matches.set(v.id, v.match);
       ids = fuseThreads(keyword, vector, limit);
     } catch (e) {

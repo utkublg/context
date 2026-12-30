@@ -33,6 +33,9 @@ export interface Env {
   SOURCE_URL?: string;
   /** The deployed commit, set by scripts/deploy.sh (`--var`). Shown at /version. */
   GIT_COMMIT?: string;
+  /** Requests to Google one hourly backup run may make. Must not exceed the Workers plan's
+   *  subrequests per invocation. Unset = 50, what Workers Free allows. */
+  BACKUP_SUBREQUESTS?: string;
   /** Domain-verification token from OpenAI's plugin dashboard, served at /.well-known/openai-apps-challenge. */
   OPENAI_APPS_CHALLENGE?: string;
   /** Domain-verification token from Google Connected Console, served at /.well-known/google-connected-apps. */

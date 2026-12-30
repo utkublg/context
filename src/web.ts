@@ -48,15 +48,21 @@ import {
   connectPage,
   consentPage,
   docsPage,
+  editMemoryPage,
   errorPage,
   historyPage,
+  importCheckResult,
   importPage,
   importResultPage,
   invitePage,
   landingPage,
+  listPage,
+  listPart,
   memoriesPage,
   memoryCard,
+  NEXT_PART,
   notFoundPage,
+  IMPORT_CHECK_FAILED,
   threadPage,
   threadsPage,
   privacyPage,
@@ -88,6 +94,7 @@ import {
   setFrequency
 } from "./backup";
 import {
+  applyMerges,
   applySuggestion,
   cleanupAvailable,
   cleanupSettings,
@@ -572,6 +579,7 @@ const requireUser = async (c: Ctx, next: () => Promise<void>) => {
   await next();
 };
 app.use("/import", requireUser);
+app.use("/import/check", requireUser);
 app.use("/conflicts", requireUser);
 app.use("/conflicts/*", requireUser);
 app.use("/work", requireUser);
@@ -825,11 +833,7 @@ app.post("/cleanup/run", async (c) => {
 });
 
 app.post("/cleanup/apply-all", async (c) => {
-  const userId = c.get("userId");
-  let n = 0;
-  for (const s of await pendingSuggestions(c.env.DB, userId)) {
-    if (s.kind === "merge" && (await applySuggestion(c.env.DB, userId, s.id))) n++;
-  }
+  const n = await applyMerges(c.env.DB, c.get("userId"));
   return c.html(await renderCleanup(c, `Combined ${n} repeat${n === 1 ? "" : "s"}. Undo any of them from History.`));
 });
 
@@ -946,37 +950,58 @@ app.get("/import", (c) => c.html(importPage(IMPORT_PROMPT)));
 app.post("/import", async (c) => {
   const form = await c.req.formData();
   const source = String(form.get("source") ?? "import").slice(0, 40);
-  const { memories, skipped } = parseImport(String(form.get("text") ?? ""));
+  const { memories: pasted, skipped } = parseImport(String(form.get("text") ?? ""));
   // At most 2,500 rows per paste bounds one request's work (saved in batches of 500); larger imports go in parts.
   const userId = c.get("userId");
   const [{ left: allowance, plan }, before] = await Promise.all([writeAllowance(c.env.DB, userId), listActive(c.env.DB, userId)]);
+  // Pasting an answer again, e.g. because the connection dropped before the page came back, must not save it twice.
+  const key = (m: { category: string; content: string }) => `${m.category} ${m.content.trim()}`;
+  const known = new Set(before.map(key));
+  const memories = pasted.filter((m) => !known.has(key(m)) && known.add(key(m)));
   const take = Math.min(IMPORT_BATCH, allowance);
   const saved = await insertMemories(c.env.DB, userId, memories.slice(0, take), source);
-  // Bringing memories into an account that already has some: look for facts that now disagree,
-  // so the person can pick the right one straight away (every plan). Shares the account's rate limit.
-  let conflicts = 0;
-  if (before.length && saved.length && (await withinLimit(c.env, userId))) {
-    try {
-      conflicts = await findImportConflicts(c.env, userId, before, saved);
-    } catch (e) {
-      console.error("import conflict check failed", e);
-    }
-  }
+  // Bringing memories into an account that already has some: the page looks for facts that now disagree
+  // (POST /import/check), so the person can pick the right one straight away (every plan).
+  // If this paste saved nothing new, the page of the paste that did may never have arrived: check that one.
+  const lines = new Set(saved.length ? [] : pasted.map(key));
+  const at = saved[0]?.created_at ?? before.filter((m) => lines.has(key(m))).map((m) => m.created_at).sort().at(-1);
+  const check = cleanupAvailable(c.env) && at && before.some((m) => m.created_at < at) ? at : undefined;
   const overLimit =
     memories.length <= take
       ? undefined
       : allowance <= IMPORT_BATCH
         ? limitMessage(plan)
         : `Up to ${IMPORT_BATCH} memories are imported per paste. Paste the remaining lines again to import them.`;
-  return c.html(
-    importResultPage(saved.length, skipped, overLimit, conflicts ? await conflictsFrom(c.env.DB, userId, saved) : [])
-  );
+  return c.html(importResultPage(saved.length, pasted.length - memories.length, skipped, overLimit, check));
 });
 
+// The conflict check waits on a model for seconds, so it's a request of its own, sent by the import page once the
+// memories are saved. `at` is the created_at that all memories of one import share.
+app.post("/import/check", async (c) => {
+  const userId = c.get("userId");
+  const at = String((await c.req.formData()).get("at") ?? "");
+  const work = checkImport(c.env, userId, at);
+  // If the person leaves the page, the check still gets up to 30 seconds to save what it finds.
+  c.executionCtx.waitUntil(work.catch(() => {}));
+  const answered = await work.catch((e) => (console.error("import conflict check failed", e), false));
+  if (!answered) return isFragment(c) ? c.body(null, 503) : c.html(errorPage(IMPORT_CHECK_FAILED), 503);
+  if (!isFragment(c)) return c.redirect("/conflicts", 303);
+  return c.html(importCheckResult(await conflictsFrom(c.env.DB, userId, at)));
+});
+
+/** Shares the account's rate limit, as each check makes several model calls. */
+async function checkImport(env: Env, userId: string, at: string): Promise<boolean> {
+  if (!(await withinLimit(env, userId))) return false;
+  const [active, { results: imported }] = await Promise.all([
+    listActive(env.DB, userId),
+    env.DB.prepare(`SELECT * FROM memories WHERE user_id = ? AND status = 'active' AND created_at = ? ORDER BY rowid`).bind(userId, at).all<Memory>()
+  ]);
+  return findImportConflicts(env, userId, active.filter((m) => m.created_at < at), imported);
+}
+
 /** The pending conflicts that involve memories from this import (older ones wait on /conflicts). */
-async function conflictsFrom(db: D1Database, userId: string, imported: Memory[]) {
-  const ids = new Set(imported.map((m) => m.id));
-  return (await pendingSuggestions(db, userId, "conflicts")).filter((s) => s.memory_ids.some((id) => ids.has(id)));
+async function conflictsFrom(db: D1Database, userId: string, at: string) {
+  return (await pendingSuggestions(db, userId, "conflicts")).filter((s) => s.memories.some((m) => m.created_at === at));
 }
 
 // Facts that disagree after an import. Keeping one forgets the others; "both are right" dismisses it.
@@ -1005,6 +1030,25 @@ function cardOrRedirect(c: Ctx, memory: Memory | null) {
   if (!isFragment(c)) return c.redirect("/");
   return memory ? c.html(memoryCard(memory)) : c.body(null, 404);
 }
+
+// The next part of a long list, linked from the memories page (views.ts: listPart).
+app.get("/memories/list", async (c) => {
+  const category = c.req.query("category") as Category;
+  if (!CATEGORIES.includes(category)) return c.redirect("/");
+  const of = { category, guess: c.req.query("guess") === "1", query: (c.req.query("q") ?? "").trim().slice(0, 200) };
+  const run = filterMemories(await listActive(c.env.DB, c.get("userId"), category), of.query).filter((m) => !m.explicit === of.guess);
+  const part = listPart(run, Number(c.req.query("left")) || 0, NEXT_PART, of);
+  c.header("Cache-Control", "no-store"); // the same address gives a page or only the part
+  return c.html(isFragment(c) ? part : listPage(part, of));
+});
+
+// One card, for a link to a memory (/#m-<id>) that isn't in the part of the list on the page.
+app.get("/memories/:id", async (c) => cardOrRedirect(c, await getActive(c.env.DB, c.get("userId"), c.req.param("id"))));
+
+app.get("/memories/:id/edit", async (c) => {
+  const memory = await getActive(c.env.DB, c.get("userId"), c.req.param("id"));
+  return memory ? c.html(editMemoryPage(memory)) : c.html(notFoundPage(true), 404);
+});
 
 // Edits made by the user are, by definition, things the user said.
 app.post("/memories/:id/edit", async (c) => {

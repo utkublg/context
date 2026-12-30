@@ -2,7 +2,7 @@ import { projectBrief, latestChanges, type ProjectFact, type handoffStats } from
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import type { AuthRequest, ClientInfo } from "@cloudflare/workers-oauth-provider";
-import { CATEGORIES, CATEGORY_LABELS, MAX_ACTIVE, MAX_TOTAL_ROWS, type HistoryEntry, type Memory, type Plan } from "./memories";
+import { CATEGORIES, CATEGORY_LABELS, MAX_ACTIVE, MAX_TOTAL_ROWS, type Category, type HistoryEntry, type Memory, type Plan } from "./memories";
 import { PRO_PRICE_LABEL } from "./stripe";
 import { MAX_REFERRAL_REWARDS, type ReferralStats } from "./referrals";
 import { crab, crabMark, type Mood } from "./crab";
@@ -560,8 +560,45 @@ export interface HomeExtras {
   apps: SetupProgress["apps"];
 }
 
-/** The card shows this many blocks at most; the list under it always has every memory. */
+/** The card shows this many blocks at most; the list under it has the others. */
 const MAX_BLOCKS = 36;
+
+/** Up to this many memories, the page has them all. A longer list comes in parts. */
+export const FULL_LIST = 500;
+const FIRST_PART = 10;
+export const NEXT_PART = 50;
+
+/** One stretch of a list that comes in parts: what the user said, or what an AI guessed, in one category.
+ *  They stay apart, in the order of the full list, so that the "AI guessed" filter has its first ones too. */
+export interface ListRun {
+  category: Category;
+  guess: boolean;
+  query: string;
+}
+
+const listItem = (m: Memory) => html`<div id="m-${m.id}">${memoryCard(m)}</div>`;
+
+/** A part of a run, and a link to the next one. The link counts from the end of the run: memories that were
+ *  changed, forgotten or added since are at the start or gone, so the next part can't skip any. */
+export function listPart(run: Memory[], left: number, size: number, of: ListRun): Html {
+  const start = Math.max(0, run.length - left);
+  const rest = run.length - start - size;
+  const next = new URLSearchParams({ category: of.category, left: String(rest), ...(of.guess && { guess: "1" }), ...(of.query && { q: of.query }) });
+  return html`${run.slice(start, start + size).map(listItem)}${rest > 0
+    ? html`<p class="show-more"${of.guess ? raw(" data-guess") : ""}><a class="btn btn-ghost btn-small" href="/memories/list?${next.toString()}">Show more<span class="vh"> ${of.guess ? "guesses " : ""}from ${CATEGORY_LABELS[of.category]}</span></a></p>`
+    : ""}`;
+}
+
+/** The next part as a page of its own, for when "Show more" is used without JavaScript. */
+export function listPage(part: Html, of: ListRun): Html {
+  return layout(
+    CATEGORY_LABELS[of.category],
+    html`<h1>${CATEGORY_LABELS[of.category]}</h1>
+      <p class="muted"><a href="/${of.query ? `?${new URLSearchParams({ q: of.query })}` : ""}">Back to ${of.query ? "the search" : "all your memories"}</a></p>
+      <div id="list">${part}</div>`,
+    { signedIn: true }
+  );
+}
 
 const listNames = (names: string[]) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
 
@@ -658,12 +695,19 @@ export function memoriesPage(
   const shown = newest.length > MAX_BLOCKS ? newest.slice(0, MAX_BLOCKS - 1) : newest;
   // Open on a guess when there is one: checking guesses is the most useful thing to do here.
   const selected = shown.find((m) => !m.explicit) ?? shown[0];
+  // The first part of each run always covers the blocks: they're the newest memories, and runs start with the newest.
+  const firstParts = (category: Category, items: Memory[]) =>
+    [false, true].map((guess) => {
+      const run = items.filter((m) => !m.explicit === guess);
+      const blocks = run.reduce((n, m, i) => (shown.includes(m) ? i + 1 : n), 0);
+      return listPart(run, run.length, Math.max(FIRST_PART, blocks), { category, guess, query });
+    });
   const used = CATEGORIES.filter((cat) => memories.some((m) => m.category === cat));
   const sections = used.map((cat) => {
     const items = memories.filter((m) => m.category === cat);
     return html`<section><details class="category" data-category="${cat}" open>
       <summary><h2>${CATEGORY_LABELS[cat]} <small>${items.length}</small></h2></summary>
-      ${items.map((m) => html`<div id="m-${m.id}">${memoryCard(m)}</div>`)}
+      ${memories.length > FULL_LIST ? firstParts(cat, items) : items.map(listItem)}
     </details></section>`;
   });
   const appNames = [...new Set((opts.extras?.apps ?? []).map((a) => a.app))];
@@ -709,12 +753,26 @@ export function memoriesPage(
         ${opts.invite && !opts.invite.justConnected ? inviteNote(opts.invite) : ""}
       </div>
       </main>
+      <template id="edit-form">${editForm()}</template>
       <script>
         const list = document.getElementById("list");
         const blocks = [...document.querySelectorAll("[data-pick]")];
         const screenBox = document.getElementById("screen-memory");
         const cardsFor = (id) => document.querySelectorAll('.card[data-memory="' + id + '"]');
         const blockFor = (id) => blocks.find((b) => b.dataset.pick === id);
+
+        // Put the edit box in a card, the first time it's opened.
+        function fillEdit(details) {
+          const link = details.querySelector("a");
+          if (!link) return;
+          const card = details.closest(".card");
+          const form = document.importNode(document.getElementById("edit-form").content.firstElementChild, true);
+          form.action = link.href;
+          form.elements.content.textContent = card.querySelector(".memory-text").textContent;
+          form.elements.category.value = card.dataset.category;
+          link.replaceWith(form);
+        }
+        document.querySelectorAll("details.edit[open]").forEach(fillEdit); // opened before this script ran
 
         // Open a memory on the screen: a copy of its card in the list, so both offer the same actions.
         function pick(id, scroll) {
@@ -742,6 +800,9 @@ export function memoriesPage(
           }
           const chip = e.target.closest("[data-show]");
           if (chip) return show(chip.dataset.show);
+          const more = e.target.closest(".show-more a");
+          if (more && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); return showMore(more.parentElement); }
+          if (e.target.matches("details.edit > summary")) fillEdit(e.target.parentElement);
           // Cancel closes the edit box.
           if (e.target.matches("[data-close]")) e.target.closest("details").open = false;
         });
@@ -754,7 +815,7 @@ export function memoriesPage(
           const matches = (category, guess) => kind === "all" || (kind === "guess" ? guess : category === kind);
           list.querySelectorAll("details.category").forEach((d) => {
             let left = 0;
-            d.querySelectorAll(".card").forEach((c) => {
+            d.querySelectorAll(".card, .show-more").forEach((c) => {
               const on = matches(d.dataset.category, c.hasAttribute("data-guess"));
               c.hidden = !on;
               if (on) left++;
@@ -762,8 +823,61 @@ export function memoriesPage(
             d.closest("section").hidden = !left;
           });
           // Dealt with the last one of this kind? Go back to the full list, not an empty page.
-          if (kind !== "all" && !list.querySelector("section:not([hidden]) .card:not([hidden])")) show("all");
+          if (kind !== "all" && !list.querySelector("section:not([hidden]) :is(.card, .show-more):not([hidden])")) show("all");
         }
+
+        // A long list comes in parts: the next one loads when "Show more" gets near the screen, or on a click.
+        const near = new IntersectionObserver((seen) => seen.forEach((s) => s.isIntersecting && showMore(s.target)), { rootMargin: "0px 0px 1500px" });
+        list.querySelectorAll(".show-more").forEach((p) => near.observe(p));
+        async function showMore(p) {
+          if (p.dataset.loading) return;
+          p.dataset.loading = "1";
+          const link = p.querySelector("a");
+          link.textContent = "Loading…";
+          try {
+            const res = await fetch(link.href, { headers: { "X-Fragment": "1" }, signal: AbortSignal.timeout?.(20000) });
+            if (!res.ok || res.redirected) throw new Error(res.status);
+            const part = document.createRange().createContextualFragment(await res.text());
+            part.querySelectorAll("[id]").forEach((m) => document.getElementById(m.id) && m.remove());
+            const card = document.activeElement === link && part.querySelector(".card");
+            const next = part.querySelector(".show-more");
+            // Without scroll anchoring (Safari), keep the page still if the new cards go in above the screen.
+            const page = document.documentElement;
+            const height = p.getBoundingClientRect().bottom < 0 && !CSS.supports("overflow-anchor", "auto") && page.scrollHeight;
+            p.replaceWith(part);
+            if (height) scrollBy({ top: page.scrollHeight - height, behavior: "instant" });
+            if (next) near.observe(next);
+            if (showing !== "all") show(showing);
+            // The link had the focus: go on from the first new memory.
+            if (card) {
+              card.tabIndex = -1;
+              card.focus({ preventScroll: true });
+            }
+          } catch {
+            delete p.dataset.loading;
+            p.setAttribute("role", "alert");
+            link.textContent = "Couldn’t load more. Try again";
+          }
+        }
+
+        // A link to a memory further down a list that comes in parts: bring that one in.
+        async function reveal() {
+          const id = location.hash.match(/^#m-([A-Za-z0-9_-]+)$/)?.[1];
+          if (!id || document.getElementById("m-" + id) || !list.querySelector(".show-more")) return;
+          const res = await fetch("/memories/" + id, { headers: { "X-Fragment": "1" } });
+          if (!res.ok || res.redirected) return;
+          const item = document.createElement("div");
+          item.id = "m-" + id;
+          item.innerHTML = await res.text();
+          const card = item.firstElementChild;
+          const section = list.querySelector('details[data-category="' + card.dataset.category + '"]');
+          if (!section || document.getElementById(item.id)) return;
+          section.querySelector(".show-more" + (card.matches("[data-guess]") ? "[data-guess]" : ":not([data-guess])"))?.before(item);
+          section.open = true;
+          item.scrollIntoView({ behavior: "instant" });
+        }
+        reveal();
+        addEventListener("hashchange", reveal);
 
         // Send card actions in the background so the page doesn't reload and lose your scroll position.
         // Without JavaScript the forms still work as normal posts.
@@ -779,9 +893,8 @@ export function memoriesPage(
           if (res.status === 204) {
             const section = list.querySelector('.card[data-memory="' + id + '"]')?.closest("section");
             cardsFor(id).forEach((c) => c.remove());
-            const left = section?.querySelectorAll(".card").length;
-            if (section && !left) section.remove();
-            else if (section) section.querySelector("summary small").textContent = left;
+            const total = section?.querySelector("summary small");
+            if (section && !--total.textContent) section.remove();
             if (showing !== "all") show(showing);
             const count = document.getElementById("count");
             count.textContent = Number(count.textContent) - 1;
@@ -808,6 +921,7 @@ export function memoriesPage(
         // Opening the edit box puts the cursor at the end of the text.
         document.addEventListener("toggle", (e) => {
           if (!e.target.matches?.("details.edit") || !e.target.open) return;
+          fillEdit(e.target); // opened by something other than a click, such as find-in-page
           const box = e.target.querySelector("textarea");
           box.focus();
           box.setSelectionRange(box.value.length, box.value.length);
@@ -845,8 +959,32 @@ function inviteNote(invite: InviteNote): Html {
   </div>`;
 }
 
+/** The edit box. The memories page holds it once, without a memory, and its script fills in a copy when a
+ *  card's "Change it" is opened: a form in every card made a long list slow to load. Without JavaScript,
+ *  or before the script is ready, "Change it" leads to a page with the form (/memories/:id/edit). */
+function editForm(m?: Memory): Html {
+  return html`<form class="edit-form stack" method="post" action="${m ? `/memories/${m.id}/edit` : ""}">
+    <textarea name="content" rows="3" required maxlength="500" aria-label="Memory">${m?.content ?? ""}</textarea>
+    <div class="edit-row">
+      <label class="field">Category
+        <select name="category">
+          ${CATEGORIES.map((c) => html`<option value="${c}" ${c === m?.category ? "selected" : ""}>${CATEGORY_LABELS[c]}</option>`)}
+        </select>
+      </label>
+      <div class="row">
+        ${m ? html`<a class="btn btn-ghost btn-small" href="/">Cancel</a>` : html`<button type="button" data-close>Cancel</button>`}
+        <button class="btn-primary">Save</button>
+      </div>
+    </div>
+  </form>`;
+}
+
+export function editMemoryPage(m: Memory): Html {
+  return layout("Change a memory", html`<h1>Change a memory</h1><div class="card"><div class="meta actions">${editForm(m)}</div></div>`, { signedIn: true });
+}
+
 export function memoryCard(m: Memory): Html {
-  return html`<div class="card" data-memory="${m.id}"${m.explicit ? "" : raw(" data-guess")}>
+  return html`<div class="card" data-memory="${m.id}" data-category="${m.category}"${m.explicit ? "" : raw(" data-guess")}>
     <span class="memory-cat">${CATEGORY_LABELS[m.category]}</span>
     <div class="memory-text${m.content.length > 140 ? " long" : ""}">${m.content}</div>
     <div class="meta">
@@ -861,30 +999,22 @@ export function memoryCard(m: Memory): Html {
         : html`<form class="inline" method="post" action="/memories/${m.id}/confirm"><button class="yes">That’s right</button></form>`}
       <details class="edit">
         <summary>Change it</summary>
-        <form class="edit-form" method="post" action="/memories/${m.id}/edit">
-          <textarea name="content" rows="3" required maxlength="500" aria-label="Memory">${m.content}</textarea>
-          <div class="edit-row">
-            <label class="field">Category
-              <select name="category">
-                ${CATEGORIES.map(
-                  (c) => html`<option value="${c}" ${c === m.category ? "selected" : ""}>${CATEGORY_LABELS[c]}</option>`
-                )}
-              </select>
-            </label>
-            <div class="row">
-              <button type="button" data-close>Cancel</button>
-              <button class="btn-primary">Save</button>
-            </div>
-          </div>
-        </form>
+        <a href="/memories/${m.id}/edit">Change it</a>
       </details>
       <form class="inline" method="post" action="/memories/${m.id}/forget"><button>Forget it</button></form>
     </div>
   </div>`;
 }
 
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+// Shared, as building a formatter costs far more than using one and a page can show thousands of dates.
+// The first page with a date makes it, so other requests don't wait for it when the Worker starts.
+let dayFormat: Intl.DateTimeFormat | undefined;
+const formatDate = (iso: string) => {
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return "Invalid Date"; // format() throws on one
+  dayFormat ??= new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  return dayFormat.format(date);
+};
 
 // --- Work threads -----------------------------------------------------------------
 // Ongoing work that assistants checkpoint and resume across apps (src/threads.ts).
@@ -1141,35 +1271,78 @@ export function importPage(prompt: string): Html {
   );
 }
 
-export function importResultPage(saved: number, skipped: string[], limitNote?: string, conflicts: SuggestionView[] = []): Html {
-  const notes = html`${limitNote ? html`<p class="warn">We couldn’t bring in every line. ${limitNote}</p>` : ""}
-    ${skipped.length
-      ? html`<p class="muted" style="margin-top:16px">${skipped.length} line${skipped.length === 1 ? "" : "s"} didn’t look like a memory, so we skipped ${skipped.length === 1 ? "it" : "them"}:</p>
-          <pre>${skipped.join("\n")}</pre>`
-      : ""}`;
-  if (conflicts.length) {
-    const n = conflicts.length;
-    return layout(
-      "Imported",
-      html`<p class="muted" style="margin-bottom:4px">Brought in ${saved} memor${saved === 1 ? "y" : "ies"}.</p>
-        <h1>${n === 1 ? "One of them disagrees" : `${n} of them disagree`} with what Context already knew</h1>
-        <p class="lead">One app probably knew something newer. Keep the one that’s true now and Context forgets the other.</p>
-        ${conflictList(conflicts, html`<p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`)}
-        <p id="conflicts-later" class="muted" style="margin-top:20px;font-size:.92rem"><a href="/">Do this later</a>. They’ll be waiting on your memories page.</p>
-        ${notes}`,
-      { signedIn: true, current: "/import" }
-    );
-  }
+export const IMPORT_CHECK_FAILED =
+  "Your memories are saved, but we couldn’t check whether any of them disagree with what Context already knew.";
+
+/** `repeats` counts the lines left out because Context has them already.
+ *  `check` is the time of the import when its memories still have to be compared with older ones (POST /import/check). */
+export function importResultPage(saved: number, repeats: number, skipped: string[], limitNote?: string, check?: string): Html {
   return layout(
     "Imported",
     html`<div class="empty">
-        ${Crab(saved > 0 ? "happy" : "confused")}
-        <h1>${saved > 0 ? html`Brought in ${saved} memor${saved === 1 ? "y" : "ies"}` : "Nothing was brought in"}</h1>
+        ${Crab(saved || repeats ? "happy" : "confused")}
+        <h1>${saved > 0 ? html`Brought in ${saved} memor${saved === 1 ? "y" : "ies"}` : repeats ? "Nothing new to bring in" : "Nothing was brought in"}</h1>
       </div>
-      ${notes}
-      <p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`,
+      ${repeats ? html`<p class="muted" style="margin-top:16px">We left out ${repeats} line${repeats === 1 ? "" : "s"} that Context already has.</p>` : ""}
+      ${check ? importCheck(check) : ""}
+      ${limitNote ? html`<p class="warn">We couldn’t bring in every line. ${limitNote}</p>` : ""}
+      ${skipped.length
+        ? html`<p class="muted" style="margin-top:16px">${skipped.length} line${skipped.length === 1 ? "" : "s"} didn’t look like a memory, so we skipped ${skipped.length === 1 ? "it" : "them"}:</p>
+            <pre>${skipped.join("\n")}</pre>`
+        : ""}
+      ${check ? "" : SEE_MEMORIES}`,
     { signedIn: true, current: "/import" }
   );
+}
+
+const SEE_MEMORIES = html`<p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`;
+
+/** Runs the conflict check from the page and shows its answer in place. Without JavaScript, or if it fails, it's a button. */
+function importCheck(at: string): Html {
+  return html`<div id="import-check" style="margin:20px 0" aria-live="polite">
+      <form method="post" action="/import/check">
+        <input type="hidden" name="at" value="${at}">
+        <p class="lead">Some of them may disagree with what Context already knew.</p>
+        <p style="margin-top:20px"><button class="btn btn-primary">Check them</button> <a class="btn btn-ghost" href="/">See your memories</a></p>
+      </form>
+      <p class="lead" hidden>Checking whether any of them disagree with what Context already knew. This takes a few seconds. You can leave this page: anything we find will be on <a href="/">your memories page</a>.</p>
+    </div>
+    ${CONFLICT_SCRIPT}
+    <script>
+      {
+        const box = document.getElementById("import-check");
+        const [form, busy] = box.children;
+        const check = async (e) => {
+          e?.preventDefault();
+          form.hidden = true;
+          busy.hidden = false;
+          const limit = new AbortController();
+          setTimeout(() => limit.abort(), 60000);
+          try {
+            const res = await fetch(form.action, { method: "POST", body: new FormData(form), headers: { "X-Fragment": "1" }, signal: limit.signal });
+            if (!res.ok || res.redirected) throw new Error(res.status);
+            box.innerHTML = await res.text();
+          } catch {
+            form.querySelector("p").textContent = "${IMPORT_CHECK_FAILED}";
+            form.querySelector("button").textContent = "Try again";
+            busy.hidden = true;
+            form.hidden = false;
+          }
+        };
+        form.addEventListener("submit", check);
+        check();
+      }
+    </script>`;
+}
+
+/** What the import page shows once the check has answered. */
+export function importCheckResult(conflicts: SuggestionView[]): Html {
+  const n = conflicts.length;
+  if (!n) return html`<p class="lead">We didn’t find any that disagree with what Context already knew.</p>${SEE_MEMORIES}`;
+  return html`<h2>${n === 1 ? "One of them disagrees" : `${n} of them disagree`} with what Context already knew</h2>
+    <p class="lead">One app probably knew something newer. Keep the one that’s true now and Context forgets the other.</p>
+    ${conflictList(conflicts, SEE_MEMORIES)}
+    <p id="conflicts-later" class="muted" style="margin-top:20px;font-size:.92rem"><a href="/">Do this later</a>. They’ll be waiting on your memories page.</p>`;
 }
 
 // --- Conflicts after an import ----------------------------------------------------
@@ -1209,11 +1382,13 @@ function conflictCard(s: SuggestionView): Html {
   </div>`;
 }
 
-/** The conflict cards, plus a script that resolves them in place. `done` shows once the last one is sorted. */
+/** The conflict cards; the page also needs CONFLICT_SCRIPT. `done` shows once the last one is sorted. */
 function conflictList(items: SuggestionView[], done: Html): Html {
   return html`<div id="conflicts">${items.map(conflictCard)}</div>
-    <div id="conflicts-done" class="empty" hidden>${Crab("happy")}<p class="lead">All sorted. Your AI apps now agree on the facts.</p>${done}</div>
-    <script>
+    <div id="conflicts-done" class="empty" hidden>${Crab("happy")}<p class="lead">All sorted. Your AI apps now agree on the facts.</p>${done}</div>`;
+}
+
+const CONFLICT_SCRIPT = html`<script>
       // Resolve each conflict without reloading the page. Without JavaScript the forms post as normal.
       document.addEventListener("submit", async (e) => {
         const card = e.target.closest("[data-conflict]");
@@ -1228,7 +1403,6 @@ function conflictList(items: SuggestionView[], done: Html): Html {
         document.getElementById("conflicts-later")?.remove();
       });
     </script>`;
-}
 
 export function conflictsPage(items: SuggestionView[]): Html {
   const back = html`<p style="margin-top:20px"><a class="btn btn-primary" href="/">See your memories</a></p>`;
@@ -1237,7 +1411,7 @@ export function conflictsPage(items: SuggestionView[]): Html {
     items.length
       ? html`<h1>Pick what’s right</h1>
           <p class="lead">These facts disagree. One app probably knew something newer than another. Keep the one that’s true now and Context forgets the other.</p>
-          ${conflictList(items, back)}`
+          ${conflictList(items, back)}${CONFLICT_SCRIPT}`
       : html`<div class="empty">${Crab("happy")}<h1>Nothing to sort out</h1><p class="lead">None of your memories disagree right now.</p>${back}</div>`,
     { signedIn: true }
   );

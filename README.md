@@ -152,7 +152,7 @@ Each one switches itself off when its binding or secret is missing, so you only 
   `context-memories` holds memory embeddings; `context-threads` holds work checkpoint embeddings (binding `THREAD_VECTORS`), for searching threads by meaning.
   `MIN_SIMILARITY` in `src/semantic.ts` (0.5) is the cut-off for a meaning-only match.
 - **Automatic cleanup**, **work summaries** and the **weekly digest** need only the `AI` binding (the digest is still written without it, minus the AI prose).
-- **Google Drive backups:** enable the Google Drive API in your Google Cloud project, add the `https://www.googleapis.com/auth/drive.file` scope under Data access, add `https://YOUR_DOMAIN/backup/google/callback` to your OAuth client, and set a key: `openssl rand -base64 48 | npx wrangler secret put TOKEN_ENCRYPTION_KEY`. Publish the Google app to In production, or Google expires the connection after 7 days.
+- **Google Drive backups:** enable the Google Drive API in your Google Cloud project, add the `https://www.googleapis.com/auth/drive.file` scope under Data access, add `https://YOUR_DOMAIN/backup/google/callback` to your OAuth client, and set a key: `openssl rand -base64 48 | npx wrangler secret put TOKEN_ENCRYPTION_KEY`. Publish the Google app to In production, or Google expires the connection after 7 days. On Workers Paid, set `BACKUP_SUBREQUESTS` in `wrangler.jsonc` to `10000`, so an hourly run covers about 600 accounts instead of 6 to 9.
 - **API keys** need nothing extra. `/mcp` and `/api/v1` share a limit of 120 requests a minute per account through the `RATE_LIMIT` binding ([`src/ratelimit.ts`](src/ratelimit.ts)).
 
 ## Development

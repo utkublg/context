@@ -8,12 +8,22 @@
     "dev": "wrangler dev",
     "deploy": "sh scripts/deploy.sh",
     "typecheck": "tsc --noEmit",
+    "test:pages": "esbuild bench/pages.ts --bundle --platform=node --format=esm --outfile=.bench/pages.mjs && node --no-warnings .bench/pages.mjs",
+    "test:digests": "esbuild bench/digests.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/digests.mjs && node --no-warnings .bench/digests.mjs",
     "types": "wrangler types",
+    "test:prune": "esbuild bench/prune.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/prune.mjs && node --no-warnings .bench/prune.mjs",
     "db:migrate:local": "wrangler d1 migrations apply context-db --local",
+    "test:active-users": "esbuild bench/active-users.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/active-users.mjs && node --no-warnings .bench/active-users.mjs",
     "db:migrate:remote": "wrangler d1 migrations apply context-db --remote",
+    "test:home": "esbuild bench/home.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/home.mjs && node --no-warnings .bench/home.mjs",
     "grant-pro": "node scripts/grant-pro.mjs",
     "bench": "esbuild bench/run.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/run.mjs && node --no-warnings .bench/run.mjs",
-    "test:handoffs": "esbuild bench/handoffs.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/handoffs.mjs && node .bench/handoffs.mjs"
+    "test:handoffs": "esbuild bench/handoffs.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/handoffs.mjs && node .bench/handoffs.mjs",
+    "test:jobs": "esbuild bench/jobs.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/jobs.mjs && node --no-warnings .bench/jobs.mjs",
+    "test:cleanup": "esbuild bench/cleanup.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/cleanup.mjs && node .bench/cleanup.mjs",
+    "test:import": "esbuild bench/import.ts --bundle --platform=node --format=esm --alias:cloudflare:workers=./bench/worker-runtime.ts --outfile=.bench/import.mjs && node .bench/import.mjs",
+    "test:search-timeout": "esbuild bench/search-timeout.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/search-timeout.mjs && node --no-warnings .bench/search-timeout.mjs",
+    "test:search-backlog": "esbuild bench/search-backlog.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.bench/search-backlog.mjs && node --no-warnings .bench/search-backlog.mjs"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.1.0",

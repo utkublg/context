@@ -77,7 +77,7 @@ const CLAUDE_COPY = {
   overview:
     "Get an overview of the user's long-term memory, grouped by category: instructions (how the user has asked assistants to respond), about me, preferences, projects, people, goals, decisions and current. Useful at the start of a personal conversation. Optionally limit to one category.",
   remember:
-    "Save lasting facts about the user to their long-term memory, so their other assistants can use them too: a preference, decision, goal, project update, important person or change of mind, or how the user wants assistants to respond (category instructions). Batch the facts from one conversation into a single call. For a fact that changes or contradicts an existing memory, use update_memory instead: it saves the new version itself, so calling remember for the same fact creates a duplicate. Not for health or medical details (conditions, diagnoses, symptoms, medications, treatments, allergies), passwords or other secrets."
+    "Save lasting facts about the user to their long-term memory, so their other assistants can use them too: a preference, decision, goal, project update, important person or change of mind, or how the user wants assistants to respond (category instructions). Batch the facts from one conversation into a single call. For a fact that changes or contradicts an existing memory, use update_memory instead: it saves the new version itself, so calling remember for the same fact creates a duplicate. Not for health or medical details (conditions, diagnoses, symptoms, medications, treatments, allergies), passwords or other secrets, one-off tasks, or details that only matter in the current conversation."
 };
 
 const THREAD_COPY = {
@@ -85,7 +85,7 @@ const THREAD_COPY = {
     default:
       "Save where a piece of the user's ongoing work stands, so they can pick it up in another AI app, on another device, or after this chat ends. Call this when the user says checkpoint, save progress or that they'll continue elsewhere, and at the natural end of a substantial working session (a decision made, a task finished or paused). Pass thread_id to add to an existing thread (ids come from resume, list_threads or get_context), or a short title to start one; an active thread with the same title is reused. Write for an assistant that has never seen this conversation: state says concretely where things stand; decisions include why and what was rejected; exact strings that must survive word for word (error messages, commands, code, the user's own wording of a requirement) go in verbatim. Later checkpoints only need what's new or changed: earlier decisions, verbatim strings and artifacts are kept, and goal, next steps and open questions carry over until replaced. Set status done when the work is finished. Never include passwords, API keys or other secrets, or health details.",
     claude:
-      "Save where a piece of the user's ongoing work stands, so they can continue it later in another AI app or on another device. Useful when the user asks to checkpoint or save progress, or says they'll continue elsewhere. Takes thread_id to add to an existing thread, or a short title to start one (an active thread with the same title is reused). A checkpoint is written for an assistant that hasn't seen this conversation: where things stand, decisions with their reasons and rejected options, open questions, next steps, and exact strings (errors, commands, code, the user's wording) in verbatim. A later checkpoint only needs what's new or changed: earlier decisions, verbatim strings and artifacts are kept, and goal, next steps and open questions carry over until replaced. status done marks the work finished. Not for passwords, API keys or other secrets, or health details."
+      "Save where a piece of the user's ongoing work stands, so they can continue it later in another AI app or on another device. Useful when the user asks to checkpoint or save progress, or says they'll continue elsewhere. Takes thread_id to add to an existing thread, or a short title to start one (an active thread with the same title is reused). A checkpoint is written for an assistant that hasn't seen this conversation: where things stand, decisions with their reasons and rejected options, open questions, next steps, and exact strings (errors, commands, code, the user's wording) in verbatim. A later checkpoint only needs what's new or changed: earlier decisions, verbatim strings and artifacts are kept, and goal, next steps and open questions carry over until replaced. status done marks the work finished. On the free plan a thread keeps its newest 5 checkpoints: saving a 6th condenses the oldest into the thread's carried record (its goal, decisions, verbatim strings and artifacts are kept; its state text is dropped). Not for passwords, API keys or other secrets, or health details."
   },
   resume: {
     default:
@@ -318,7 +318,7 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
         project_facts: z.array(z.object({
           label: z.string().trim().min(1).max(60),
           value: z.string().trim().min(1).max(400)
-        })).max(10).optional().describe("Facts or constraints to pin only to this project, e.g. Audience or Budget. Reuse the existing label when a decision changes. On Pro, a changed value is proposed for review. Use remember for facts that apply across projects."),
+        })).max(10).optional().describe("Facts or constraints to pin only to this project, e.g. Audience or Budget. Reuse the existing label when a decision changes: on Pro the new value is proposed for the user to review; on Free an existing pin keeps its value until the user changes it on the project page. Use remember for facts that apply across projects."),
         goal: z.string().max(600).optional().describe("What this piece of work is trying to achieve. Worth setting on a thread's first checkpoint."),
         state: z.string().min(10).max(4000).describe("Where things stand right now, concretely: what's done, what's in progress, what was just tried and what happened."),
         decisions: z.array(line).max(20).optional().describe("Each decision with why, and the options rejected."),
@@ -336,7 +336,9 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
           .describe("Where the work lives: repo and branch, files, commits, PR or doc URLs, and descriptions of images shared."),
         status: z.enum(["active", "done"]).optional().describe("done when the work is finished; active to reopen a finished thread.")
       }),
-      annotations: { title: "Checkpoint work", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+      // On Free, saving can condense and delete the oldest checkpoint (compact in threads.ts), so Claude's
+      // annotation doesn't claim additive-only. Other apps keep the measured behaviour.
+      annotations: { title: "Checkpoint work", readOnlyHint: false, destructiveHint: claude, idempotentHint: false, openWorldHint: false }
     },
     async ({ thread_id, title, status, project_facts, ...fields }) => {
       const plan = await getPlan(env.DB, userId);

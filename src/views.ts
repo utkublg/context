@@ -2,7 +2,7 @@ import { projectBrief, latestChanges, type ProjectFact, type handoffStats } from
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import type { AuthRequest, ClientInfo } from "@cloudflare/workers-oauth-provider";
-import { CATEGORIES, CATEGORY_LABELS, MAX_ACTIVE, MAX_TOTAL_ROWS, type Category, type HistoryEntry, type Memory, type Plan } from "./memories";
+import { CATEGORIES, CATEGORY_LABELS, MAX_ACTIVE, MAX_CONTENT, MAX_TOTAL_ROWS, type Category, type HistoryEntry, type Memory, type Plan } from "./memories";
 import { PRO_PRICE_LABEL } from "./stripe";
 import { MAX_REFERRAL_REWARDS, type ReferralStats } from "./referrals";
 import { crab, crabMark, type Mood } from "./crab";
@@ -754,6 +754,7 @@ export function memoriesPage(
       </div>
       </main>
       <template id="edit-form">${editForm()}</template>
+      ${SEND_FORM}
       <script>
         const list = document.getElementById("list");
         const blocks = [...document.querySelectorAll("[data-pick]")];
@@ -887,8 +888,9 @@ export function memoriesPage(
           e.preventDefault();
           const id = card.dataset.memory;
           const open = screenBox?.firstElementChild?.dataset.memory === id;
-          const res = await fetch(e.target.action, { method: "POST", body: new FormData(e.target), headers: { "X-Fragment": "1" } });
-          if (!res.ok) return location.reload();
+          const res = await sendForm(e.target, e.target.closest(".actions"));
+          if (!res) return;
+          if (!res.ok) return location.reload(); // changed or forgotten in the meantime
           const block = blockFor(id);
           if (res.status === 204) {
             const section = list.querySelector('.card[data-memory="' + id + '"]')?.closest("section");
@@ -907,7 +909,7 @@ export function memoriesPage(
             if (open || !screenBox.firstElementChild) pick(current.dataset.pick);
             else document.getElementById("screen-at").textContent = blocks.indexOf(current) + 1 + " of " + blocks.length;
           } else {
-            const next = await res.text();
+            const next = res.text;
             cardsFor(id).forEach((c) => (c.outerHTML = next));
             const now = list.querySelector('.card[data-memory="' + id + '"]');
             if (block && now) {
@@ -959,12 +961,34 @@ function inviteNote(invite: InviteNote): Html {
   </div>`;
 }
 
+/** For scripts that send a card's form in the background: sendForm(form, box) gives the answer, or, if
+ *  nothing was saved, says why at the end of `box` and gives nothing. What was typed stays in the form. */
+const SEND_FORM = html`<script>
+      async function sendForm(form, box) {
+        box.querySelector(".not-sent")?.remove();
+        let why = "Couldn’t reach Context. Check your connection and try again.";
+        try {
+          const res = await fetch(form.action, { method: "POST", body: new FormData(form), headers: { "X-Fragment": "1" }, signal: AbortSignal.timeout?.(20000) });
+          const text = await res.text();
+          if (res.ok || res.status === 404 || res.status === 409) return { ok: res.ok, status: res.status, text };
+          why = res.status === 401 ? "You’re signed out. Sign in again in another tab, then try once more."
+            : res.status === 400 && text ? text
+            : "Something went wrong on our side. Try again in a moment.";
+        } catch {}
+        const note = document.createElement("p");
+        note.className = "not-sent danger";
+        note.setAttribute("role", "alert");
+        note.textContent = why;
+        box.append(note);
+      }
+    </script>`;
+
 /** The edit box. The memories page holds it once, without a memory, and its script fills in a copy when a
  *  card's "Change it" is opened: a form in every card made a long list slow to load. Without JavaScript,
  *  or before the script is ready, "Change it" leads to a page with the form (/memories/:id/edit). */
 function editForm(m?: Memory): Html {
   return html`<form class="edit-form stack" method="post" action="${m ? `/memories/${m.id}/edit` : ""}">
-    <textarea name="content" rows="3" required maxlength="500" aria-label="Memory">${m?.content ?? ""}</textarea>
+    <textarea name="content" rows="3" required maxlength="${MAX_CONTENT}" aria-label="Memory">${m?.content ?? ""}</textarea>
     <div class="edit-row">
       <label class="field">Category
         <select name="category">
@@ -1388,14 +1412,17 @@ function conflictList(items: SuggestionView[], done: Html): Html {
     <div id="conflicts-done" class="empty" hidden>${Crab("happy")}<p class="lead">All sorted. Your AI apps now agree on the facts.</p>${done}</div>`;
 }
 
-const CONFLICT_SCRIPT = html`<script>
+const CONFLICT_SCRIPT = html`${SEND_FORM}<script>
       // Resolve each conflict without reloading the page. Without JavaScript the forms post as normal.
       document.addEventListener("submit", async (e) => {
         const card = e.target.closest("[data-conflict]");
         if (!card) return;
         e.preventDefault();
-        card.querySelectorAll("button").forEach((b) => (b.disabled = true));
-        const res = await fetch(e.target.action, { method: "POST", body: new FormData(e.target), headers: { "X-Fragment": "1" } });
+        const sent = sendForm(e.target, card);
+        const buttons = card.querySelectorAll("button");
+        buttons.forEach((b) => (b.disabled = true));
+        const res = await sent;
+        if (!res) return buttons.forEach((b) => (b.disabled = false));
         if (res.status !== 204) return location.reload();
         card.remove();
         if (document.querySelector("[data-conflict]")) return;

@@ -175,6 +175,7 @@ details.category > summary h2 small { font: 600 1rem var(--body); color: var(--m
 .card:has(details.edit[open]) > .meta:not(.actions),
 .card:has(details.edit[open]) .actions > form { display: none; }
 .card:has(details.edit[open]) .actions { margin-top: 0; }
+.not-sent { order: 100; flex-basis: 100%; margin: 4px 0 0; font-weight: 600; }
 .edit-form { gap: 14px !important; margin-top: 2px !important; }
 .edit-form textarea { min-height: 0; padding: 12px 14px; field-sizing: content; max-height: 260px; }
 .edit-row { display: flex; justify-content: space-between; align-items: end; gap: 14px; flex-wrap: wrap; }

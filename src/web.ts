@@ -28,6 +28,7 @@ import {
   getPlan,
   getSessionVersion,
   insertMemories,
+  MAX_CONTENT,
   limitMessage,
   listActive,
   listHistory,
@@ -574,6 +575,8 @@ app.get("/stats", async (c) => {
 
 const requireUser = async (c: Ctx, next: () => Promise<void>) => {
   const userId = await sessionUser(c);
+  // A page's background request can't follow the redirect to Google; the page says to sign in instead.
+  if (!userId && isFragment(c)) return c.body(null, 401);
   if (!userId) return c.redirect(`/login?next=${encodeURIComponent(new URL(c.req.url).pathname)}`);
   c.set("userId", userId);
   await next();
@@ -1053,9 +1056,14 @@ app.get("/memories/:id/edit", async (c) => {
 // Edits made by the user are, by definition, things the user said.
 app.post("/memories/:id/edit", async (c) => {
   const form = await c.req.formData();
-  const content = String(form.get("content") ?? "").trim();
+  // Forms send each line break as two characters, which the box in the page counts as one.
+  const content = String(form.get("content") ?? "").replace(/\r\n/g, "\n").trim();
   const category = String(form.get("category")) as Category;
-  if (!content || !CATEGORIES.includes(category)) return isFragment(c) ? c.body(null, 400) : c.redirect("/");
+  if (!content || !CATEGORIES.includes(category)) return isFragment(c) ? c.text("A memory needs some text and a category.", 400) : c.redirect("/");
+  if (content.length > MAX_CONTENT) {
+    const tooLong = `A memory can have up to ${MAX_CONTENT} characters. This one has ${content.length}.`;
+    return isFragment(c) ? c.text(tooLong, 400) : c.html(errorPage(tooLong), 400);
+  }
   const updated = await updateMemory(c.env.DB, c.get("userId"), c.req.param("id"), { content, category, explicit: true }, "You");
   return cardOrRedirect(c, updated);
 });

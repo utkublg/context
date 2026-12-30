@@ -1,7 +1,7 @@
 // Run with npm run test:home. Reads the memories page through the real routes, with an in-memory database.
 import assert from "node:assert/strict";
 import app from "../src/web";
-import { CATEGORIES } from "../src/memories";
+import { CATEGORIES, MAX_CONTENT } from "../src/memories";
 import { FULL_LIST } from "../src/views";
 import { createSessionCookie } from "../src/session";
 import { createTestDb } from "./d1";
@@ -44,6 +44,24 @@ assert.match(await (await small.send("/")).text(), /Says hello\./);
 const other = await newUser("other");
 assert.equal((await other.send("/memories/smallx0/edit")).status, 404);
 assert.equal((await app.request(env.PUBLIC_URL + "/memories/smallx0/edit", {}, env)).status, 302); // signed out
+
+// An edit can be as long as the box allows, counting a line break once as the box does, and no longer.
+const edited = (content: string, headers = {}) => small.send("/memories/smallx1/edit", { content, category: "goals" }, headers);
+const saved = async () => (await db.prepare(`SELECT content FROM memories WHERE id = 'smallx1'`).first<{ content: string }>())!.content;
+const lines = "ab\n".repeat(MAX_CONTENT / 3) + "cd";
+assert.equal(lines.length, MAX_CONTENT);
+assert.equal((await edited(lines.replaceAll("\n", "\r\n"), FRAGMENT)).status, 200);
+assert.equal(await saved(), lines);
+for (const headers of [FRAGMENT, {}]) {
+  const refused = await edited("x".repeat(MAX_CONTENT + 1), headers);
+  assert.equal(refused.status, 400);
+  assert.match(await refused.text(), /up to 500 characters\. This one has 501\./);
+}
+assert.equal((await edited("  ", FRAGMENT)).status, 400);
+assert.equal(await saved(), lines);
+// Signed out, a page's background request is told so; a plain one goes to sign in.
+for (const [headers, status] of [[FRAGMENT, 401], [{}, 302]] as const)
+  assert.equal((await app.request(env.PUBLIC_URL + "/memories/smallx1/forget", { method: "POST", headers }, env)).status, status);
 
 // Up to FULL_LIST memories the page has them all, with nothing to load.
 const big = await newUser("big");

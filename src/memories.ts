@@ -8,6 +8,10 @@ export const CATEGORIES = [
   "decisions",
   "current"
 ] as const;
+
+/** The longest a memory can be, in characters. */
+export const MAX_CONTENT = 500;
+
 export type Category = (typeof CATEGORIES)[number];
 
 export const CATEGORY_LABELS: Record<Category, string> = {

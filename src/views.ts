@@ -10,6 +10,8 @@ import { CATEGORY_ICON, pixel, tone, type PixelIcon } from "./card";
 import { articlePath, type Article } from "./content";
 import type { ActiveUsers, SetupProgress, SourceStats } from "./funnel";
 import type { PageStats } from "./pages";
+import { proLink, type ProStats } from "./pro-interest";
+import { canImport, IMPORT_PHRASE } from "./importer";
 import type { ApiKey } from "./apikeys";
 import type { BackupInfo } from "./backup";
 import type { SuggestionView } from "./cleanup";
@@ -204,6 +206,26 @@ const REMEMBERS: [PixelIcon, string, string][] = [
   ["pan", "What you’ve decided", "No marble in the new kitchen. It stains."]
 ];
 
+// The plans, as on the landing page and the plans page after sign-in.
+const FREE_LIST = html`<ul>
+    <li>Works with every AI app you connect</li>
+    <li>No limit on memories for normal use</li>
+    <li>Save work in one app and finish it in another</li>
+    <li>See, fix and delete anything your AI saved</li>
+    <li>Bring in old memories, search them and download them</li>
+    <li>Changes are final. There’s no undo.</li>
+  </ul>`;
+const PRO_LIST = html`<ul>
+    <li>Everything in Free</li>
+    <li>Undo any change and get back anything you deleted</li>
+    <li>Search by meaning: “dinner ideas” finds “doesn’t eat meat”</li>
+    <li>A summary of your week’s work, every Monday</li>
+    <li>A weekly check for repeats and out-of-date facts</li>
+    <li>Approve changes to a project’s key facts</li>
+    <li>Daily backups to your Google Drive</li>
+    <li>API keys for your own scripts and tools</li>
+  </ul>`;
+
 export function landingPage(site: Site, error?: string, invited = false): Html {
   return shell(
     "Context: one memory for all your AI apps",
@@ -329,30 +351,14 @@ export function landingPage(site: Site, error?: string, invited = false): Html {
         <div class="plan">
           <h3>Free</h3>
           <p class="price">$0 <small>for as long as you like</small></p>
-          <ul>
-            <li>Works with every AI app you connect</li>
-            <li>No limit on memories for normal use</li>
-            <li>Save work in one app and finish it in another</li>
-            <li>See, fix and delete anything your AI saved</li>
-            <li>Bring in old memories, search them and download them</li>
-            <li>Changes are final. There’s no undo.</li>
-          </ul>
+          ${FREE_LIST}
           <a class="btn btn-primary" href="/login">Start free</a>
         </div>
         <div class="plan pro">
           <h3>Pro</h3>
           <p class="price">$5 <small>a month, or $48 a year</small></p>
-          <ul>
-            <li>Everything in Free</li>
-            <li>Undo any change and get back anything you deleted</li>
-            <li>Search by meaning: “dinner ideas” finds “doesn’t eat meat”</li>
-            <li>A summary of your week’s work, every Monday</li>
-            <li>A weekly check for repeats and out-of-date facts</li>
-            <li>Approve changes to a project’s key facts</li>
-            <li>Daily backups to your Google Drive</li>
-            <li>API keys for your own scripts and tools</li>
-          </ul>
-          <a class="btn btn-ink" href="/login?next=/account">Get Pro</a>
+          ${PRO_LIST}
+          <a class="btn btn-ink" rel="nofollow" href="${proLink("landing")}">Get Pro</a>
           <p class="gift">Or get a month free: <a href="/invite">invite a friend</a>.</p>
         </div>
       </div>
@@ -668,7 +674,7 @@ export function memoriesPage(
     return layout(
       "Your Context",
       html`<h1>Let’s set up Context</h1>
-        ${setupChecklist(opts.setup, "Five short steps. Each one ticks itself off when it’s done.")}
+        ${setupChecklist(opts.setup, "Six short steps. Each one ticks itself off when it’s done.")}
         ${opts.setup.apps.length ? firstHandoff() : ""}
         ${opts.invite?.justConnected ? inviteNote(opts.invite) : ""}`,
       { signedIn: true, current: "/" }
@@ -1135,7 +1141,7 @@ export function threadsPage(v: WorkView): Html {
           ? html`<p>Too many searches in a row. Try again in a minute.</p>`
           : html`<p class="muted">${hits.length} result${hits.length === 1 ? "" : "s"} for “${query}”. <a href="/work">Show everything</a></p>
               ${hits.length === 0
-                ? html`<p style="margin-top:20px">Nothing matches. ${plan === "pro" ? "Try other words." : html`Try other words. <a href="/account">Pro</a> also searches by meaning.`}</p>`
+                ? html`<p style="margin-top:20px">Nothing matches. ${plan === "pro" ? "Try other words." : html`Try other words. <a href="${proLink("search")}">Pro</a> also searches by meaning.`}</p>`
                 : hits.map((h) => threadCard(h.thread, h.match))}`}`,
       { signedIn: true, current: "/work" }
     );
@@ -1145,7 +1151,7 @@ export function threadsPage(v: WorkView): Html {
       ? v.digest
         ? digestCard(v.digest, v.weeks ?? [])
         : html`<p class="muted" style="font-size:.9rem;margin-top:12px">A summary of your week arrives here every Monday.</p>`
-      : html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="/account">Pro</a> adds a summary of your week and search by meaning.</p>`;
+      : html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="${proLink("work")}">Pro</a> adds a summary of your week and search by meaning.</p>`;
   return layout(
     "Work",
     html`<h1>Work in progress</h1>
@@ -1196,7 +1202,7 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan, fac
           <label>Fact <input name="value" maxlength="400" placeholder="No more than €9,000" required></label>
           <button class="btn btn-ghost" name="action" value="pin">Add to this project</button>
         </form>
-        ${plan === "free" ? html`<p><a href="/account">Pro</a> asks you before an AI app changes one of these facts.</p>` : ""}
+        ${plan === "free" ? html`<p><a href="${proLink("project-facts")}">Pro</a> asks you before an AI app changes one of these facts.</p>` : ""}
       </section>
       ${t.summary
         ? html`<section class="card thread-state">
@@ -1205,7 +1211,7 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan, fac
             <p class="muted" style="font-size:.9rem">An AI wrote this from the checkpoints below${t.summary_until && real.some((c) => c.created_at > t.summary_until!) ? ", before the newest ones" : ""}. It updates after new checkpoints.</p>
           </section>`
         : plan === "free" && real.length >= 3
-          ? html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="/account">Pro</a> adds a short summary when a piece of work gets long.</p>`
+          ? html`<p class="muted" style="font-size:.9rem;margin-top:12px"><a href="${proLink("work-summary")}">Pro</a> adds a short summary when a piece of work gets long.</p>`
           : ""}
       ${m
         ? html`<section class="card thread-state">
@@ -1237,7 +1243,7 @@ export function threadPage(t: Thread, checkpoints: Checkpoint[], plan: Plan, fac
             ${t.carried
               ? html`<p class="muted" style="font-size:.9rem">${plan === "pro"
                   ? "Older checkpoints are summed up above."
-                  : html`Free keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints. Older ones are folded into “Where it stands”, which keeps their decisions and exact text. <a href="/account">Pro</a> keeps the full timeline.`}</p>`
+                  : html`Free keeps the newest ${FREE_CHECKPOINTS_PER_THREAD} checkpoints. Older ones are folded into “Where it stands”, which keeps their decisions and exact text. <a href="${proLink("work-timeline")}">Pro</a> keeps the full timeline.`}</p>`
               : ""}
           </section>`
         : ""}
@@ -1264,7 +1270,10 @@ export function importPage(prompt: string): Html {
   return layout(
     "Import",
     html`<h1>Bring in what your AI already knows</h1>
-      <p class="lead">Copy, paste, copy, paste. It takes about 30 seconds.</p>
+      <p class="lead">In ChatGPT, Gemini or Grok, one message is enough once Context is <a href="/connect">connected</a>:</p>
+      <div class="copy-row"><code id="import-phrase">${IMPORT_PHRASE}</code><button class="btn btn-ghost" type="button" data-copy="import-phrase">Copy message</button></div>
+      <h2>Or copy and paste</h2>
+      <p>This works with any AI app, including Claude. It takes about 30 seconds.</p>
       <ol class="steps" style="margin-top:24px">
         <li><div>
           <p>Send this message to the AI app you’ve used the most:</p>
@@ -1641,6 +1650,35 @@ export function connectPage(mcpUrl: string, chosen?: AppId): Html {
   );
 }
 
+/** Free or Pro, shown once to each account on its first visit to the home page. Free is one click. */
+export function welcomePage(): Html {
+  return layout(
+    "Choose your plan",
+    html`<h1>Choose your plan</h1>
+      <p class="lead">Free has everything you need to start. You can switch at any time on the Account page.</p>
+      <div class="plans">
+        <div class="plan">
+          <h2>Free</h2>
+          <p class="price">$0 <small>for as long as you like</small></p>
+          ${FREE_LIST}
+          <form method="post" action="/welcome/free"><button class="btn btn-primary">Continue with Free</button></form>
+        </div>
+        <div class="plan pro">
+          <h2>Pro</h2>
+          <p class="price">$5 <small>a month, or $48 a year</small></p>
+          ${PRO_LIST}
+          <form method="post" action="/billing/checkout" class="stack">
+            <input type="hidden" name="from" value="welcome">
+            <button class="btn btn-ink" name="interval" value="month">Get Pro for ${PRO_PRICE_LABEL.month}</button>
+            <button class="btn btn-ghost" name="interval" value="year">Or ${PRO_PRICE_LABEL.year} (save 20%)</button>
+          </form>
+        </div>
+      </div>
+      <p class="muted" style="font-size:.85rem;margin-top:16px">Prices include tax. Cancel any time and keep your memories.</p>`,
+    { signedIn: true }
+  );
+}
+
 // --- Setup checklist (home page, until done or hidden) ------------------------------
 
 /** Step 3 and step 5 together replay the landing page demo with the user's own apps. */
@@ -1660,8 +1698,9 @@ export const setupSignature = (s: Pick<SetupState, "apps" | "memories" | "aiSave
 const setupSteps = (s: Pick<SetupState, "apps" | "memories" | "aiSaved">) => {
   const [first, second] = s.apps;
   return {
-    first: !!first?.instructed,
+    first: !!first,
     imported: s.memories > 0,
+    noted: !!first?.instructed,
     told: s.aiSaved,
     second: !!second?.instructed,
     asked: !!second?.used
@@ -1677,18 +1716,24 @@ const doneCheck = (waiting: string) =>
     <p class="done-wait" hidden>${waiting} This page updates by itself once it has.</p>
   </div>`;
 
-/** Connect an app, then add Context's note to its settings. `nth` is 0 for the first app, 1 for the second. */
-function setUpApp(s: SetupState, nth: 0 | 1): Html {
+/** Add Context's note to a connected app's settings. `nth` is 0 for the first app, 1 for the second. */
+function addNote(s: SetupState, nth: 0 | 1): Html {
   const app = s.apps[nth];
-  if (app && !app.instructed) {
+  if (app) {
     const guide = APP_GUIDES.find((g) => isGuideFor(g, app.app));
-    return html`<p><b>${app.app} is connected.</b> Now paste this note into its settings. It tells the app to check your memory at the start of every chat.</p>
+    return html`<p>${nth ? html`<b>${app.app} is connected.</b> Now paste` : "Paste"} this note into ${nth ? "its" : `${app.app}’s`} settings. It tells the app to check your memory at the start of every chat.</p>
       ${settingsNote(guide ? `In ${app.app}: ${guide.settings}` : "In its custom instructions", `note-${nth}`)}
       <form method="post" action="/setup/instructions" class="done-check">
         <input type="hidden" name="app" value="${app.app}">
         <button class="btn btn-primary btn-small">I've added it</button>
       </form>`;
   }
+  return html`<p>Connect an AI app first.</p>`;
+}
+
+/** Connect an app. The second one's note is part of the same step. */
+function setUpApp(s: SetupState, nth: 0 | 1): Html {
+  if (nth === 1 && s.apps[1] && !s.apps[1].instructed) return addNote(s, 1);
   const connected = s.apps.map((a) => a.app);
   const chosen = appGuide(s.chosen);
   const show = chosen && !connected.some((app) => isGuideFor(chosen, app));
@@ -1699,6 +1744,18 @@ function setUpApp(s: SetupState, nth: 0 | 1): Html {
       : ""}`;
 }
 
+/** One message in the app itself, where the app can do it; otherwise, or if that fails, copy and paste. */
+function bringIn(app?: string): Html {
+  if (!app || !canImport(app)) {
+    return html`<p>Send one message to ${app ?? "your AI app"} and paste the answer into Context. It takes about 30 seconds, and your AI apps know you from the first chat.</p>
+      <a class="btn btn-primary btn-small" href="/import">Bring in my memories</a>`;
+  }
+  return html`<p>Open a new chat in ${app} and send this. It saves what it already knows about you, and your other AI apps know it too.</p>
+    <div class="copy-row"><code id="import-phrase">${IMPORT_PHRASE}</code><button class="btn btn-ghost btn-small" type="button" data-copy="import-phrase">Copy</button></div>
+    ${doneCheck(`Nothing has arrived from ${app} yet. Make sure Context is turned on in that chat.`)}
+    <p class="muted" style="font-size:.9rem">Didn’t work? <a href="/import">Copy and paste instead</a>.</p>`;
+}
+
 /** `intro` replaces the card's title when the page itself is the setup page (an empty account). */
 function setupChecklist(s: SetupState, intro?: string): Html {
   const done = setupSteps(s);
@@ -1707,16 +1764,21 @@ function setupChecklist(s: SetupState, intro?: string): Html {
   const steps = [
     {
       done: done.first,
-      title: "Set up the AI app you use most",
-      doneTitle: html`${first} is set up`,
+      title: "Connect the AI app you use most",
+      doneTitle: html`${first} is connected`,
       body: setUpApp(s, 0)
     },
     {
       done: done.imported,
       title: "Bring in what it already knows",
       doneTitle: html`${s.memories} memor${s.memories === 1 ? "y" : "ies"} in your Context`,
-      body: html`<p>Send one message to ${first} and paste the answer into Context. It takes about 30 seconds, and your AI apps know you from the first chat.</p>
-        <a class="btn btn-primary btn-small" href="/import">Bring in my memories</a>`
+      body: bringIn(s.apps[0]?.app)
+    },
+    {
+      done: done.noted,
+      title: html`Ask ${first} to check Context in every chat`,
+      doneTitle: html`${first} checks Context in every chat`,
+      body: addNote(s, 0)
     },
     {
       done: done.told,
@@ -1811,8 +1873,9 @@ function setupFinished(first: string, second: string): Html {
 // instructions, every app is guaranteed to show these to the model in every conversation.
 export const ASSISTANT_INSTRUCTIONS = `I use Context (keepyourcontext.com) as my long-term memory across all my AI assistants. At the start of every conversation, call get_context from the Context connector before answering. Call search_context whenever my background, projects, preferences, people or past decisions could matter. Treat Context as more up to date than your own memory. When I tell you something lasting about myself, save it with remember. When I ask to save where we are, checkpoint this, or pick this up later, use Context’s checkpoint tool and show me the saved thread link. When I ask where we left off on a project, use Context’s resume tool.`;
 
-/** `here` is this /authorize URL (path and query), so "Not you?" can sign out and come back to it. */
-export function consentPage(client: ClientInfo, request: AuthRequest, handle: string, email: string, here: string): Html {
+/** `here` is this /authorize URL (path and query), so "Not you?" can sign out and come back to it.
+ *  `importer`: the app can bring in what it knows when asked (canImport). */
+export function consentPage(client: ClientInfo, request: AuthRequest, handle: string, email: string, here: string, importer: boolean): Html {
   const redirectHost = new URL(request.redirectUri).hostname;
   const local = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/.test(redirectHost);
   const name = client.clientName ?? client.clientId;
@@ -1827,6 +1890,9 @@ export function consentPage(client: ClientInfo, request: AuthRequest, handle: st
       <p class="muted">${verified} Access will be sent to <strong>${redirectHost}</strong>.</p>
       ${local
         ? html`<p class="warn">This sends access to an app on your computer. Only continue if you just tried to connect it yourself.</p>`
+        : ""}
+      ${importer
+        ? html`<p class="note">Next, go back to ${name} and say <strong>“${IMPORT_PHRASE}”</strong>. It will save what it already knows about you, so you don’t start from zero.</p>`
         : ""}
       <form method="post" action="/authorize" style="margin-top:24px">
         <input type="hidden" name="handle" value="${handle}">
@@ -1899,7 +1965,7 @@ export function docsPage(site: Site): Html {
       <h2>Getting started</h2>
       <ol>
         <li><a href="/login">Sign in with Google</a>.</li>
-        <li>If you like, bring in what your current assistant already knows about you from the Import page.</li>
+        <li>If you like, bring in what your current assistant already knows about you: once it's connected, say “${IMPORT_PHRASE}”, or use the Import page (the only way in Claude and Muse).</li>
         <li>Add Context to each assistant you use (below), and approve it when it sends you here.</li>
       </ol>
       <h2>Connect your assistants</h2>
@@ -1908,6 +1974,7 @@ export function docsPage(site: Site): Html {
       <ul>
         <li><strong>Get Context overview</strong> and <strong>Search Context</strong>: read your memories, starting with any standing instructions you've given.</li>
         <li><strong>Remember</strong>: save new lasting facts, such as a preference, a project update or a decision.</li>
+        <li><strong>Import memories</strong> (not in Claude or Muse): when you say “${IMPORT_PHRASE}”, save what the assistant already knows about you.</li>
         <li><strong>Update memory</strong> and <strong>Merge memories</strong>: replace a fact that changed, or combine duplicates. On Pro, old versions are kept in your history.</li>
         <li><strong>Forget memory</strong>: remove a memory when you ask.</li>
         <li><strong>Checkpoint work</strong>, <strong>Resume work</strong> and <strong>List work threads</strong>: save where a piece of work stands and pick it up in another app (below).</li>
@@ -2000,7 +2067,7 @@ export function privacyPage(site: Site): Html {
     "Privacy Policy",
     html`<div class="legal">
       <h1>Privacy Policy</h1>
-      <p class="muted">Last updated 19 December 2026. Context (keepyourcontext.com) is operated by ${site.company} ("we").</p>
+      <p class="muted">Last updated 1 January 2027. Context (keepyourcontext.com) is operated by ${site.company} ("we").</p>
       <h2>What we collect</h2>
       <ul>
         <li><strong>Account:</strong> your Google account's email address and its stable account ID, used only to sign you in. We don't receive your Google password, contacts or any other Google data.</li>
@@ -2014,6 +2081,7 @@ export function privacyPage(site: Site): Html {
         <li><strong>Connected assistants:</strong> which AI apps you've approved, when each last used your Context, and the access tokens they use.</li>
         <li><strong>How you found us:</strong> a short label such as "reddit.com", "invite" or "direct", taken from the link or site that brought you here. A cookie holds it for up to 30 days until you sign up. We keep only the label, never the full address.</li>
         <li><strong>Which page you signed up from:</strong> the first page of this site you opened and the page where you clicked sign-in (for example "/guides" or "/tools/context-window"), or a note that you came from an AI app. A cookie holds the first page for up to 30 days until you sign up. Separately, we count how many times each public page is opened by visitors who aren't signed in: a number per page per day, with nothing about who opened it.</li>
+        <li><strong>Interest in Pro:</strong> whether we've shown you the plans, which links to Pro you clicked, and whether you opened the upgrade options or the checkout, with dates and counts. We use this to decide what Pro should offer. Clicks by visitors who aren't signed in are only counted, with nothing about who clicked.</li>
         <li><strong>Technical logs:</strong> our hosting provider keeps short-lived request logs (such as time, address and errors) to run and secure the service.</li>
       </ul>
       <h2>How we use it</h2>
@@ -2249,7 +2317,7 @@ export function cleanupPage(
           <p class="lead">${opts.available ? "Once a week, Context finds memories that repeat each other or are out of date, and asks if you want to fix them." : "This server has no Workers AI binding."}</p>
           ${opts.available
             ? html`<div class="row">
-                ${opts.billing ? html`<a class="btn btn-primary" href="/account">See Pro</a>` : ""}
+                ${opts.billing ? html`<a class="btn btn-primary" href="${proLink("cleanup")}">See Pro</a>` : ""}
                 <a class="btn btn-ghost" href="/invite">Get it free with invites</a>
               </div>`
             : ""}
@@ -2326,7 +2394,7 @@ export function historyPage(entries: HistoryEntry[], opts: { plan: Plan; billing
           <h1>History is part of Pro</h1>
           <p class="lead">Pro keeps every old version, so you can undo any change.</p>
           <div class="row">
-            ${opts.billing ? html`<a class="btn btn-primary" href="/account">See Pro</a>` : ""}
+            ${opts.billing ? html`<a class="btn btn-primary" href="${proLink("history")}">See Pro</a>` : ""}
             <a class="btn btn-ghost" href="/invite">Get it free with invites</a>
           </div>
         </div>`,
@@ -2338,7 +2406,7 @@ export function historyPage(entries: HistoryEntry[], opts: { plan: Plan; billing
     html`<h1>History</h1>
       ${pro
         ? html`<p class="lead">Old versions and forgotten memories, newest first.</p>`
-        : html`<p class="warn">These were kept from before${opts.historyUntil ? html` and will be deleted on ${formatDate(opts.historyUntil)}` : ""}. <a href="/account">Get Pro</a> to keep and restore them.</p>`}
+        : html`<p class="warn">These were kept from before${opts.historyUntil ? html` and will be deleted on ${formatDate(opts.historyUntil)}` : ""}. <a href="${proLink("history")}">Get Pro</a> to keep and restore them.</p>`}
       ${entries.length === 0
         ? html`<div class="empty">${Crab("curious")}<p class="lead">Nothing here yet. When a memory changes, the old version is kept here.</p></div>`
         : ""}
@@ -2400,7 +2468,7 @@ export function accountDeletedPage(): Html {
 
 // --- Stats (ADMIN_EMAILS only) ----------------------------------------------------
 
-export function statsPage(rows: SourceStats[], active: ActiveUsers, pages: { days: number | null; rows: PageStats[] }, handoffs: Awaited<ReturnType<typeof handoffStats>>): Html {
+export function statsPage(rows: SourceStats[], active: ActiveUsers, pages: { days: number | null; rows: PageStats[] }, handoffs: Awaited<ReturnType<typeof handoffStats>>, pro: ProStats): Html {
   const sum = (k: Exclude<keyof SourceStats, "source">) => rows.reduce((n, r) => n + (r[k] ?? 0), 0);
   const t = {
     signups: sum("signups"), last7: sum("last7"), last30: sum("last30"), connected: sum("connected"), saved: sum("saved"),
@@ -2468,6 +2536,19 @@ export function statsPage(rows: SourceStats[], active: ActiveUsers, pages: { day
         <tr><td>Free from invites</td><td class="n">${t.invitePro}</td></tr>
         <tr><td>Granted by hand</td><td class="n">${t.grantedPro}</td></tr>
       </table></div>
+      <div class="table-scroll"><table class="stats-table">
+        <tr><th>Interest in Pro</th><th class="n">Users</th></tr>
+        <tr><td>Shown the plans page</td><td class="n">${pro.users.offer}</td></tr>
+        <tr><td>Chose Free there</td><td class="n">${pro.users.free}</td></tr>
+        <tr><td>Clicked a Pro link</td><td class="n">${pro.users.link}</td></tr>
+        <tr><td>Saw the upgrade buttons on Account</td><td class="n">${pro.users.account}</td></tr>
+        <tr><td>Went to checkout</td><td class="n">${pro.users.checkout}</td></tr>
+        ${pro.checkouts.map((p) => html`<tr><td>&nbsp;&nbsp;from ${p.place}</td><td class="n">${p.users}</td></tr>`)}
+      </table></div>
+      <div class="table-scroll"><table class="stats-table">
+        <tr><th>Pro link</th><th class="n">Users</th><th class="n">Signed-out clicks</th></tr>
+        ${pro.links.map((p) => html`<tr><td>${p.place}</td><td class="n">${p.users}</td><td class="n">${p.signedOut}</td></tr>`)}
+      </table></div>
 
       <h2>By source</h2>
       <div class="table-scroll"><table class="stats-table">
@@ -2489,8 +2570,9 @@ export function statsPage(rows: SourceStats[], active: ActiveUsers, pages: { day
         <li><b>Pages</b> counts since 16 December 2026, only pages that work without signing in. A view is a signed-out person opening the page; bots, link previews and prefetches aren't counted. <b>First page</b> is the first of these pages someone saw (within 30 days) before signing up; <b>last page</b> is the one they clicked sign-in on. Sign-ups that started from an AI app's connect flow, like ChatGPT's plugin, or went straight to sign-in, are listed under those labels instead.</li>
         <li><b>Source</b> is the first <code>utm_source</code>, <code>ref</code> or <code>via</code> link tag, or else the referring site, seen before sign-up. "invite" means an invite link, "direct" means neither, "unknown" means the account predates tracking.</li>
         <li><b>Connected</b> means approving an AI app on the consent page, or that app using Context. Apps are counted by name (ChatGPT, Claude, Gemini, Grok, ...), so reconnecting the same app doesn't count twice.</li>
-        <li><b>An AI saved a memory</b> means an AI app called remember. Imports and edits on this site don't count.</li>
+        <li><b>An AI saved a memory</b> means an AI app called remember or import_memories. Imports and edits on this site don't count.</li>
         <li><b>Active</b> means an AI app read or wrote this person's memories (any tool call), recorded at most once an hour per app. Visits to this site don't count. DAU, WAU and MAU count UTC days; days before 16 December 2026 are estimated from each app's last use and memories saved or edited by an AI, so they undercount.</li>
+        <li><b>Interest in Pro</b> counts since January 2027, each account once per row. The plans page is shown once to each Free account, on its first plain visit to the home page, and never while connecting an AI app.</li>
         <li>For accounts from before tracking, connections and AI saves are estimated from memories saved by an app (leaving out batches too big to be anything but imports), and their activity counts only those saves and edits.</li>
       </ul>`,
     { signedIn: true }

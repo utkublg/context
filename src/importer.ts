@@ -48,6 +48,14 @@ export const CURIOUS_PROMPT = importPrompt(
   'After the code block, say whether this is everything or more remain, so I can reply "continue". Then, in plain words: describe me in one sentence, and tell me which guess about me you are least sure of.'
 );
 
+/** What people type in their AI app to have it bring in what it knows (the import_memories tool in mcp.ts). */
+export const IMPORT_PHRASE = "Update Context with my memories";
+
+/** Claude doesn't get import_memories: Anthropic's directory policy doesn't allow a connector to take
+ *  data from Claude's own memory. Claude users copy and paste on the Import page instead.
+ *  Muse doesn't get it for now: the submission Meta is reviewing lists the tools without it. */
+export const canImport = (app: string) => app !== "Claude" && !/\b(muse|meta)\b/i.test(app);
+
 const LINE =
   /^\s*(?:[-*•]|\d+[.)])?\s*\[([a-z_ ]+)\]\s*\[(said|inferred)\]\s*(?:\[(\d{4}-\d{2}-\d{2}|unknown)\]\s*)?(.+?)\s*$/i;
 const FENCE = /^\s*```/;
@@ -55,7 +63,7 @@ const HEADING = /^\s*#/;
 
 // Real calendar dates only (Date.UTC rolls 2024-02-30 over to March), and not in the
 // future. One day of slack so a user ahead of UTC can still date something "today".
-function learnedOn(tag: string | undefined): string | null {
+export function learnedOn(tag: string | null | undefined): string | null {
   if (!tag || !/^\d{4}-\d{2}-\d{2}$/.test(tag)) return null;
   const [y, m, d] = tag.split("-").map(Number);
   const t = Date.UTC(y, m - 1, d);

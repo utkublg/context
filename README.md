@@ -62,7 +62,7 @@ Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.
 ## How it works
 
 ```
-ChatGPT / Claude ──(MCP + OAuth token)──► /mcp ──► src/mcp.ts (9 tools) ──► D1 (SQLite)
+ChatGPT / Claude ──(MCP + OAuth token)──► /mcp ──► src/mcp.ts (10 tools) ──► D1 (SQLite)
         │                                                                     ▲
         └─ first connect: /authorize ─► Google sign-in ─► consent page        │
 You (browser) ──► / , /import, /connect ──► src/web.ts ─────────────────────────┤
@@ -72,7 +72,7 @@ Scripts (Pro API key) ──► /api/v1 ──► src/api.ts ──────�
 | File | What it does |
 |---|---|
 | `src/index.ts` | Entry point. `OAuthProvider` guards `/mcp` and serves the OAuth endpoints; everything else goes to the web app. |
-| `src/mcp.ts` | The MCP server (9 tools): `search_context`, `get_context`, `remember`, `update_memory`, `merge_memories`, `forget_memory`, and for ongoing work `checkpoint`, `resume`, `list_threads`, plus the instructions that tell assistants when to use them. Claude gets descriptive wording that fits Anthropic's directory policy; other apps get the wording the bench measured. |
+| `src/mcp.ts` | The MCP server (10 tools, 9 for Claude and Muse): `search_context`, `get_context`, `remember`, `import_memories` (what the assistant already knows, when the user asks; not registered for Claude, whose directory policy rules it out, or for Muse while its submission is in review), `update_memory`, `merge_memories`, `forget_memory`, and for ongoing work `checkpoint`, `resume`, `list_threads`, plus the instructions that tell assistants when to use them. Claude gets descriptive wording that fits Anthropic's directory policy; other apps get the wording the bench measured. |
 | `src/web.ts` | Google sign-in, the "Allow Claude to use your Context?" consent page, memory list, import, connect instructions, and the public pages (`/what-ai-knows`, guides, blog, `/sitemap.xml`, `/robots.txt`). |
 | `src/memories.ts` | All database access and the (deliberately simple) keyword search. |
 | `src/threads.ts` | Work threads: checkpoints of ongoing work that the next app resumes from, merged so a later checkpoint only needs what changed. |
@@ -88,6 +88,7 @@ Scripts (Pro API key) ──► /api/v1 ──► src/api.ts ──────�
 | `src/content/` | Guides (`/guides/<slug>`) and blog posts (`/blog/<slug>`). `types.ts` defines an `Article`; each article is a module in `articles/` that must be imported into the list in `index.ts`. Also listed in `/sitemap.xml`. |
 | `src/export.ts` | JSON and Markdown downloads of all active memories. The Markdown uses the import line format, so it can be re-imported. |
 | `src/referrals.ts` | Invites: `/r/<code>` links, and a month of Pro for both people when the friend approves their first AI app. |
+| `src/pro-interest.ts` | Interest in Pro for `/stats`: who was shown the plans page, which Pro links were clicked, and who went to checkout. Counts and dates per account; signed-out clicks are only counted. |
 | `src/funnel.ts` | Funnel tracking for the private `/stats` page: where each user came from, which AI apps they connected and used, and the numbers per source. |
 | `src/card.ts` | The memory card look: pixel icons for each kind of memory and one colour per AI app. |
 | `src/og.ts` | The link-preview card (og:image); `scripts/render-og.sh` renders it to `public/og.png`. |

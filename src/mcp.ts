@@ -12,6 +12,7 @@ import {
   limitMessage,
   listActive,
   mergeMemories,
+  onlyNew,
   searchMemories,
   updateMemory,
   writeAllowance,
@@ -19,6 +20,7 @@ import {
   type Plan
 } from "./memories";
 import { recordAiSave } from "./funnel";
+import { canImport, IMPORT_PHRASE, learnedOn } from "./importer";
 import { hybridSearch } from "./semantic";
 import { searchThreads, type ThreadHit } from "./thread-search";
 import {
@@ -133,6 +135,12 @@ function formatThreadHit(h: ThreadHit): string {
   return h.match ? `${line}\n  matched: ${h.match.created_at.slice(0, 10)} via ${h.match.source}: ${h.match.state}` : line;
 }
 
+// An empty account is where most people stop, so this says what to do next. It's in the results because
+// not every app shows the server instructions to its model. Names remember as well, for apps that
+// haven't picked up import_memories yet.
+const EMPTY = `Context is empty so far. The user can fill it by saying "${IMPORT_PHRASE}": you then save what you already know about them with import_memories (or remember, if you don't have that tool). If it fits the conversation, mention this once; don't import anything unless they ask.`;
+const CLAUDE_EMPTY = "Context is empty so far. Durable facts about the user can be saved with remember.";
+
 const GET_CONTEXT_LIMIT = 150;
 const SEARCH_THREADS_LIMIT = 3;
 const ACTIVE_WORK_LIMIT = 5;
@@ -143,6 +151,8 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
   const source = props.apiKeyId ? props.clientName : sourceLabel(props.clientName);
   const claude = !props.apiKeyId && source === "Claude";
   const categorySchema = z.enum(CATEGORIES).describe(claude ? CATEGORY_TEXT.claude : CATEGORY_TEXT.default);
+  const importer = canImport(source);
+  const empty = importer ? EMPTY : CLAUDE_EMPTY;
   const server = new McpServer({ name: "Context", version: "0.1.0" }, { instructions: claude ? CLAUDE_INSTRUCTIONS : INSTRUCTIONS });
 
   server.registerTool(
@@ -166,6 +176,7 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
         searchThreads(env, userId, plan, query, SEARCH_THREADS_LIMIT)
       ]);
       const work = threads.length ? `## Work threads (use resume with an id to continue)\n${threads.map(formatThreadHit).join("\n")}` : "";
+      if (memories.length === 0) return text(work ? `${empty}\n\n${work}` : empty);
       if (hits.length === 0) return text(work ? `No matching memories.\n\n${work}` : "No matching memories. Try a broader query, or get_context for an overview.");
       return text(hits.map(formatMemory).join("\n") + (work ? `\n\n${work}` : ""));
     }
@@ -190,7 +201,7 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
       const work = open.length
         ? `## Active work (use resume with an id to continue)\n${open.map(formatThreadLine).join("\n")}\n\n`
         : "";
-      if (all.length === 0) return text(work + "Context is empty so far. Save durable facts about the user with remember.");
+      if (all.length === 0) return text(work + (category ? "No memories in this category yet." : empty));
       // listActive sorts categories alphabetically; reorder first so the limit never cuts instructions.
       const ordered = all.sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category));
       const shown = ordered.slice(0, GET_CONTEXT_LIMIT);
@@ -229,6 +240,49 @@ export function buildMcpServer(env: Env, props: AuthProps): McpServer {
       return text(`Saved ${saved.length} memor${saved.length === 1 ? "y" : "ies"}:\n${saved.map(formatMemory).join("\n")}`);
     }
   );
+
+  // One message instead of copying and pasting on the Import page. Not for Claude or Muse (see canImport).
+  if (importer) {
+    server.registerTool(
+      "import_memories",
+      {
+        title: "Import memories",
+        description:
+          `Bring what you already know about the user into their Context, so their other assistants know it too. Call this only when the user asks for it, for example "${IMPORT_PHRASE}", "import my memories" or "add what you know about me to Context". Write down the lasting facts available to you in this chat: the memories you have saved about the user, their custom instructions, and what they've told you here. One self-contained sentence in the third person per fact, and one per project: its name, what it is, its status and key decisions. Put rules for how assistants should behave in category instructions, in the user's own words. Only send facts you actually have; don't guess to fill a category. Leave out one-off tasks, health or medical details, and passwords or other secrets. Send up to 100 per call, and call again if there are more. Facts Context already has word for word are skipped. For a single new fact, use remember.`,
+        inputSchema: z.object({
+          memories: z
+            .array(
+              z.object({
+                content: z.string().min(3).max(500).describe("One self-contained sentence in the third person."),
+                category: categorySchema,
+                explicit: z.boolean().describe("true only if the user directly stated this; false if you inferred it."),
+                learned_on: z.string().max(10).optional().describe("YYYY-MM-DD you learned it. Leave out if you don't know.")
+              })
+            )
+            .min(1)
+            .max(100)
+        }),
+        annotations: { title: "Import memories", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+      },
+      async ({ memories }) => {
+        const [allowance, existing] = await Promise.all([writeAllowance(env.DB, userId), listActive(env.DB, userId)]);
+        const fresh = onlyNew(memories, existing);
+        if (allowance.left < fresh.length) return limitError(allowance.plan);
+        const saved = await insertMemories(env.DB, userId, fresh.map((m) => ({ ...m, learned_on: learnedOn(m.learned_on) })), source);
+        if (saved.length) await recordAiSave(env.DB, userId);
+        const repeats = memories.length - saved.length;
+        return text(
+          [
+            `Saved ${saved.length} memor${saved.length === 1 ? "y" : "ies"}${repeats ? `, and skipped ${repeats} that Context already had` : ""}.`,
+            // Facts from another app may say the same thing in other words, or disagree.
+            existing.length && saved.length && `Context already held ${existing.length} memories, so some may repeat or disagree; search_context finds them, and merge_memories or update_memory fixes them.`,
+            "If you have more facts about the user that you haven't sent, call import_memories again. When you're done, tell the user how many were saved,",
+            `and that they can check, change or delete them at ${env.PUBLIC_URL}`
+          ].filter(Boolean).join("\n")
+        );
+      }
+    );
+  }
 
   // update_memory and merge_memories are marked destructive: on Free, the old text is gone for good
   // (only Pro keeps history), and directory reviews treat that as a hard-to-reverse change.

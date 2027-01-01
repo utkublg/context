@@ -130,6 +130,7 @@ export async function deleteUserData(db: D1Database, userId: string): Promise<vo
     tombstone(db, `user_id = ?`, [userId]),
     db.prepare(`DELETE FROM memories WHERE user_id = ?`).bind(userId),
     db.prepare(`DELETE FROM user_apps WHERE user_id = ?`).bind(userId),
+    db.prepare(`DELETE FROM pro_events WHERE user_id = ?`).bind(userId),
     db.prepare(`DELETE FROM api_keys WHERE user_id = ?`).bind(userId),
     db.prepare(`DELETE FROM cleanup_suggestions WHERE user_id = ?`).bind(userId),
     db.prepare(`DELETE FROM backups WHERE user_id = ?`).bind(userId),
@@ -158,6 +159,13 @@ export async function getActive(db: D1Database, userId: string, id: string): Pro
     .prepare(`SELECT * FROM memories WHERE id = ? AND user_id = ? AND status = 'active'`)
     .bind(id, userId)
     .first<Memory>();
+}
+
+/** Leaves out the facts an account already has word for word (and repeats within the list), so bringing in the same list twice saves it once. */
+export function onlyNew<T extends { category: string; content: string }>(items: T[], existing: Memory[]): T[] {
+  const key = (m: { category: string; content: string }) => `${m.category} ${m.content.trim()}`;
+  const known = new Set(existing.map(key));
+  return items.filter((m) => !known.has(key(m)) && known.add(key(m)));
 }
 
 export async function insertMemories(

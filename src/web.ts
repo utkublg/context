@@ -28,6 +28,7 @@ import {
   getPlan,
   getSessionVersion,
   insertMemories,
+  onlyNew,
   MAX_CONTENT,
   limitMessage,
   listActive,
@@ -70,6 +71,7 @@ import {
   statsPage,
   supportPage,
   termsPage,
+  welcomePage,
   type Site
 } from "./views";
 import { ICON_SVG } from "./icon";
@@ -78,7 +80,8 @@ import { contextWindowPage, continueInNewChatPage, exportViewerPage, toolsIndexP
 import { isPersonViewing, isTrackedPage, LANDING_COOKIE, pageStats, recordView, signupPage, STATIC_PUBLIC_PAGES, validPage } from "./pages";
 import { activeUsers, firstConnectedAt, funnelStats, recordConnect, recordInstructions, setupProgress, SOURCE_COOKIE, visitSource } from "./funnel";
 import { billingEnabled, cancelSubscription, createCheckout, createPortal, syncSubscription, verifyWebhook } from "./stripe";
-import { CURIOUS_PROMPT } from "./importer";
+import { canImport, CURIOUS_PROMPT } from "./importer";
+import { needsOffer, proLink, proPlace, proStats, recordPro } from "./pro-interest";
 import { appGuide, articleIndexPage, articlePage, setFooter, setupDone, setupSignature, SITE_URL, whatAiKnowsPage } from "./views";
 import { ARTICLES, articlePath, findArticle } from "./content";
 import api from "./api";
@@ -483,7 +486,7 @@ app.get("/authorize", async (c) => {
     const consent = await oauth.beginConsent(request);
     consent.headers.set("Content-Type", "text/html; charset=utf-8");
     const here = new URL(c.req.url);
-    const body = await consentPage(client, request, consent.handle, await userEmail(c.env.DB, userId), here.pathname + here.search);
+    const body = await consentPage(client, request, consent.handle, await userEmail(c.env.DB, userId), here.pathname + here.search, canImport(sourceLabel(client.clientName)));
     return new Response(body.toString(), { headers: consent.headers });
   } catch (error) {
     return oauthErrorResponse(c, error);
@@ -530,6 +533,8 @@ const SETUP_HIDDEN_COOKIE = "__Host-context-setup-hidden";
 app.get("/", async (c) => {
   const userId = await sessionUser(c);
   if (!userId) return c.html(landingPage(site(c), undefined, !!readCookie(c, REF_COOKIE)));
+  // Only a plain visit: not a search, or the setup checklist reloading or picking an app.
+  if (!new URL(c.req.url).search && billingEnabled(c.env) && (await needsOffer(c.env.DB, userId))) return c.redirect("/welcome");
   const query = (c.req.query("q") ?? "").trim().slice(0, 200);
   const [memories, code, connectedAt, pending, progress, work] = await Promise.all([
     listActive(c.env.DB, userId),
@@ -569,18 +574,50 @@ app.get("/stats", async (c) => {
   // Pages over the last 7, 30 or 90 days, or all time (?days=all).
   const q = c.req.query("days");
   const days = q === "all" ? null : [7, 90].includes(Number(q)) ? Number(q) : 30;
-  const [rows, active, pages, handoffs] = await Promise.all([funnelStats(c.env.DB), activeUsers(c.env.DB), pageStats(c.env.DB, days), handoffStats(c.env.DB)]);
-  return c.html(statsPage(rows, active, { days, rows: pages }, handoffs));
+  const [rows, active, pages, handoffs, pro] = await Promise.all([funnelStats(c.env.DB), activeUsers(c.env.DB), pageStats(c.env.DB, days), handoffStats(c.env.DB), proStats(c.env.DB)]);
+  return c.html(statsPage(rows, active, { days, rows: pages }, handoffs, pro));
 });
 
-const requireUser = async (c: Ctx, next: () => Promise<void>) => {
+// --- Pro: the plans page, and links to Pro (src/pro-interest.ts) ---------------------
+
+const count = (c: Ctx, work: Promise<void>) => c.executionCtx.waitUntil(work.catch((e) => console.error("pro event failed", e)));
+const looksLikePerson = (c: Ctx) => isPersonViewing(c.req.header("User-Agent"), c.req.header("Sec-Purpose") ?? c.req.header("Purpose"));
+
+// Every link to Pro goes through here, so /stats can say which ones get clicked.
+app.get("/pro", async (c) => {
+  const userId = await sessionUser(c);
+  const from = proPlace(c.req.query("from"));
+  if (from && looksLikePerson(c)) count(c, recordPro(c.env.DB, userId, "link", from));
+  c.header("Cache-Control", "no-store");
+  // Back through here after sign-in, so the click also counts for the account.
+  if (!userId) return c.redirect(`/login?next=${encodeURIComponent(from ? proLink(from) : "/account")}`);
+  return c.redirect("/account");
+});
+
+// The choice between Free and Pro, shown once, on the first visit to the home page. Never part of
+// connecting an AI app: OpenAI doesn't allow plugins to show plans or promote upgrades.
+app.get("/welcome", requireUser, async (c) => {
+  const userId = c.get("userId");
+  if (!billingEnabled(c.env) || (await getPlan(c.env.DB, userId)) === "pro") return c.redirect("/");
+  // Waited for: if this weren't saved, the home page would send them straight back here.
+  await recordPro(c.env.DB, userId, "offer", "welcome");
+  c.header("Cache-Control", "no-store");
+  return c.html(welcomePage());
+});
+
+app.post("/welcome/free", requireUser, async (c) => {
+  count(c, recordPro(c.env.DB, c.get("userId"), "free", "welcome"));
+  return c.redirect("/", 303);
+});
+
+async function requireUser(c: Ctx, next: () => Promise<void>) {
   const userId = await sessionUser(c);
   // A page's background request can't follow the redirect to Google; the page says to sign in instead.
   if (!userId && isFragment(c)) return c.body(null, 401);
   if (!userId) return c.redirect(`/login?next=${encodeURIComponent(new URL(c.req.url).pathname)}`);
   c.set("userId", userId);
   await next();
-};
+}
 app.use("/import", requireUser);
 app.use("/import/check", requireUser);
 app.use("/conflicts", requireUser);
@@ -695,7 +732,12 @@ const NOTICES: Record<string, string> = {
   "key-deleted": "API key deleted. Anything using it has lost access."
 };
 
-app.get("/account", async (c) => c.html(await renderAccount(c)));
+app.get("/account", async (c) => {
+  if (billingEnabled(c.env) && c.req.query("upgraded") !== "1" && looksLikePerson(c) && (await getPlan(c.env.DB, c.get("userId"))) === "free") {
+    count(c, recordPro(c.env.DB, c.get("userId"), "account", "account"));
+  }
+  return c.html(await renderAccount(c));
+});
 
 // --- Pro tools: API keys --------------------------------------------------------
 
@@ -861,8 +903,10 @@ app.post("/billing/checkout", async (c) => {
   if (!billingEnabled(c.env)) return c.redirect("/account", 303);
   const a = await account(c.env.DB, c.get("userId"));
   if (a.paid_plan === "pro" && a.stripe_customer_id) return c.redirect(await createPortal(c.env, a.stripe_customer_id), 303);
-  const interval = (await c.req.formData()).get("interval") === "year" ? "year" : "month";
-  return c.redirect(await createCheckout(c.env, a, interval), 303);
+  const form = await c.req.formData();
+  const url = await createCheckout(c.env, a, form.get("interval") === "year" ? "year" : "month");
+  count(c, recordPro(c.env.DB, a.id, "checkout", form.get("from") === "welcome" ? "welcome" : "account"));
+  return c.redirect(url, 303);
 });
 
 app.post("/billing/portal", async (c) => {
@@ -959,8 +1003,7 @@ app.post("/import", async (c) => {
   const [{ left: allowance, plan }, before] = await Promise.all([writeAllowance(c.env.DB, userId), listActive(c.env.DB, userId)]);
   // Pasting an answer again, e.g. because the connection dropped before the page came back, must not save it twice.
   const key = (m: { category: string; content: string }) => `${m.category} ${m.content.trim()}`;
-  const known = new Set(before.map(key));
-  const memories = pasted.filter((m) => !known.has(key(m)) && known.add(key(m)));
+  const memories = onlyNew(pasted, before);
   const take = Math.min(IMPORT_BATCH, allowance);
   const saved = await insertMemories(c.env.DB, userId, memories.slice(0, take), source);
   // Bringing memories into an account that already has some: the page looks for facts that now disagree

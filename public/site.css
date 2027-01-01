@@ -438,6 +438,13 @@ form.search .btn { min-height: 48px; }
 .price small { font: 600 1.12rem/1.3 var(--body); letter-spacing: 0; }
 .plan ul { list-style: none; padding: 0; margin: 0; flex: 1; }
 .plan li { font-size: 1.08rem; line-height: 1.4; padding: 12px 0; border-top: 2px solid rgba(29, 22, 48, .22); }
+/* The plans page, in the narrower column of the app pages. */
+main.app .plans { margin-top: 28px; }
+main.app .plan h2 { margin: 0; }
+main.app .plan ul { padding: 0; }
+main.app .plan li { margin: 0; font-size: 1rem; }
+main.app .plan .price { font-size: 4.2rem; }
+main.app .plan .btn { width: 100%; }
 .plan .gift { text-align: center; }
 .plan .gift a { font-weight: 700; }
 .fine { margin-top: 20px; }
